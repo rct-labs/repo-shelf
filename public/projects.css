@@ -1,43 +1,156 @@
 /* Projects tab (projects.js). Reuses .field / .btn / .hint / .badge from styles.css. */
-#projects-pane { padding: 0 0 24px; }
-.projects { padding: 10px 14px; }
-.projects-title { margin: 0; font-size: 15px; }
-.project-add-wrap { margin: 10px 0 14px; }
-.project-add { display: flex; gap: 8px; align-items: flex-end; }
-.project-add .field { flex: 1; margin-bottom: 0; }
-.project-add .field:first-child { flex: 0 0 180px; }
+
+#projects-pane {
+  padding: 0 0 32px;
+  background: var(--bg);
+}
+
+.projects {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 18px 20px;
+}
+
+.projects-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.project-add-wrap {
+  margin: 12px 0 18px;
+  padding: 14px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.project-add {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.project-add .field {
+  flex: 1 1 220px;
+  margin-bottom: 0;
+}
+.project-add .field:first-child {
+  flex: 0 1 190px;
+}
+.project-add .field input {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  background: var(--panel-2);
+  color: var(--ink);
+  transition: border-color .12s, box-shadow .12s;
+}
+.project-add .field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.project-add-wrap > .hint {
+  margin-top: 8px;
+}
 
 .project-card {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--panel);
-  padding: 10px 12px;
-  margin-bottom: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  transition: border-color .12s;
 }
-.project-card.paused { opacity: .7; }
-.project-head { display: flex; align-items: center; gap: 8px; }
-.project-name { font-weight: 650; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.project-paused { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-dim); cursor: pointer; }
-.project-path { font-family: var(--mono); font-size: 12px; color: var(--ink-dim); overflow-wrap: anywhere; }
+.project-card:hover {
+  border-color: var(--line-strong);
+}
+.project-card.paused {
+  opacity: .68;
+}
+
+.project-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-name {
+  font-weight: 650;
+  font-size: 14.5px;
+  color: var(--ink);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-paused {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+.project-paused input {
+  accent-color: var(--accent);
+}
+.project-path {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink-dim);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
 .project-privacy {
-  margin: 8px 0;
-  padding: 6px 10px;
-  border: 1px dashed var(--line);
-  border-radius: 6px;
+  margin: 10px 0;
+  padding: 8px 11px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
   line-height: 1.6;
 }
-.project-label { font-weight: 600; }
+.project-label {
+  font-weight: 600;
+  color: var(--ink-2);
+}
 .project-file {
   display: inline-block;
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
-  background: var(--panel-2);
+  background: var(--panel);
+  color: var(--ink);
   border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 0 5px;
+  border-radius: 5px;
+  padding: 1px 6px;
   margin: 0 4px 2px 0;
 }
-.project-card .field textarea { font-size: 13px; min-height: 60px; }
-.project-card .field > span .badge { margin-right: 2px; }
-.project-facts { margin-bottom: 6px; }
-.project-actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+
+.project-card .field textarea {
+  font-size: 13px;
+  min-height: 64px;
+  background: var(--panel-2);
+}
+.project-card .field textarea:focus {
+  background: var(--panel);
+}
+.project-card .field > span .badge {
+  margin-right: 4px;
+}
+.project-facts {
+  margin-bottom: 8px;
+}
+.project-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}

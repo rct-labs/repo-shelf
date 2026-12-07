@@ -53,7 +53,34 @@ public sealed class SearchService
         // Upper bound for Limit; the link-export endpoint raises it.
         int MaxLimit = 200,
         // Matched fields/snippets need README text; link export skips them.
-        bool Highlight = true);
+        bool Highlight = true,
+        string? Sort = null);
+
+    private static readonly HashSet<string> ValidSorts = new(StringComparer.Ordinal) { "saved", "stars", "pushed", "name" };
+
+    private static string OrderByClause(string? sort, bool hasTokens)
+    {
+        var mode = string.IsNullOrEmpty(sort) ? "saved" : sort;
+        if (!ValidSorts.Contains(mode))
+        {
+            throw new ServiceException("invalid_filter", 400, "invalid sort");
+        }
+        return mode switch
+        {
+            "stars" => hasTokens
+                ? "ORDER BY COALESCE(r.stars, -1) DESC, rank ASC, r.id DESC"
+                : "ORDER BY COALESCE(r.stars, -1) DESC, r.id DESC",
+            "pushed" => hasTokens
+                ? "ORDER BY COALESCE(r.pushed_at, '') DESC, rank ASC, r.id DESC"
+                : "ORDER BY COALESCE(r.pushed_at, '') DESC, r.id DESC",
+            "name" => hasTokens
+                ? "ORDER BY lower(r.name) ASC, rank ASC, r.id ASC"
+                : "ORDER BY lower(r.name) ASC, r.id ASC",
+            _ => hasTokens
+                ? "ORDER BY rank ASC"
+                : "ORDER BY r.created_at DESC, r.id DESC",
+        };
+    }
 
     public sealed record SearchItem(JsonObject Repo, List<string> MatchedFields, string Snippet, string? SnippetField, double? Rank);
 
@@ -62,6 +89,7 @@ public sealed class SearchService
     public SearchResult Search(SearchParams p)
     {
         var tokens = Tokenizer.TokenizeQuery(p.Query);
+        var orderBy = OrderByClause(p.Sort, tokens.Count > 0);
         var limit = Math.Clamp(p.Limit <= 0 ? 50 : p.Limit, 1, Math.Max(1, p.MaxLimit));
         var offset = Math.Max(p.Offset, 0);
 
@@ -145,7 +173,7 @@ public sealed class SearchService
                                   + CASE WHEN lower(r.name) = lower($rawq) OR lower(r.full_name) = lower($rawq)
                                          THEN $boost ELSE 0 END) AS rank
                         {baseSql}
-                        ORDER BY rank ASC
+                        {orderBy}
                         LIMIT $limit OFFSET $offset
                         """;
                     cmd.Parameters.AddWithValue("$match", match);
@@ -175,7 +203,7 @@ public sealed class SearchService
                     cmd.CommandText = $"""
                         SELECT {Columns}
                         {baseSql}
-                        ORDER BY r.created_at DESC, r.id DESC
+                        {orderBy}
                         LIMIT $limit OFFSET $offset
                         """;
                     cmd.Parameters.AddWithValue("$limit", limit);

@@ -12,54 +12,50 @@
 </head>
 <body>
   <div id="app" class="mode-compact">
-    <!-- Omnibox row -->
-    <div class="omnibox-row">
-      <svg class="omni-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M6.5 1a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm4.53 7.47 3.44 3.44-1.06 1.06-3.44-3.44z"/></svg>
-      <input id="omnibox" class="omnibox" type="text" autocomplete="off" spellcheck="false">
-      <button id="btn-filter" class="icon-btn" type="button" title="Filters" aria-label="Filters">
-        <svg viewBox="0 0 16 16" width="15" height="15"><path fill="currentColor" d="M1 2.5h14l-5.5 6.4v4.6L6.5 14.5V8.9z"/></svg>
-      </button>
-      <button id="btn-import" class="icon-btn" type="button" title="Import">
-        <svg viewBox="0 0 16 16" width="15" height="15"><path fill="currentColor" d="M8 1.5 12.5 6H9.5v4h-3V6H3.5zM2 12.5h12v2H2z"/></svg>
-      </button>
-      <button id="btn-settings" class="icon-btn" type="button" title="Settings">
-        <svg viewBox="0 0 16 16" width="15" height="15"><path fill="currentColor" d="M8 5.3A2.7 2.7 0 1 0 8 10.7 2.7 2.7 0 0 0 8 5.3m6.6 4.1 1.3 1a.4.4 0 0 1 .1.5l-1.2 2.1a.4.4 0 0 1-.5.2l-1.5-.6a5 5 0 0 1-.9.5l-.3 1.6a.4.4 0 0 1-.4.3H8.8a.4.4 0 0 1-.4-.3l-.3-1.6a5 5 0 0 1-.9-.5l-1.5.6a.4.4 0 0 1-.5-.2l-1.2-2.1a.4.4 0 0 1 .1-.5l1.3-1a4.8 4.8 0 0 1 0-1L4.1 7.4a.4.4 0 0 1-.1-.5l1.2-2.1a.4.4 0 0 1 .5-.2l1.5.6a5 5 0 0 1 .9-.5l.3-1.6a.4.4 0 0 1 .4-.3h2.4a.4.4 0 0 1 .4.3l.3 1.6c.3.1.6.3.9.5l1.5-.6a.4.4 0 0 1 .5.2l1.2 2.1a.4.4 0 0 1-.1.5l-1.3 1c.1.3.1.6 0 1z"/></svg>
-      </button>
-      <button id="btn-theme" class="icon-btn" type="button" title="Theme" aria-label="Toggle theme">
-        <svg id="theme-icon-dark" viewBox="0 0 16 16" width="15" height="15"><path fill="currentColor" d="M8 11.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM8 1.6a.6.6 0 0 0 .6-.6V.6a.6.6 0 0 0-1.2 0v.4a.6.6 0 0 0 .6.6zm0 12.8a.6.6 0 0 0-.6.6v.4a.6.6 0 0 0 1.2 0V15a.6.6 0 0 0-.6-.6zM1.6 8a.6.6 0 0 0-.6.6v0a.6.6 0 0 0 .6.6h.4a.6.6 0 0 0 .6-.6.6.6 0 0 0-.6-.6zm12.8 0h-.4a.6.6 0 0 0 0 1.2h.4a.6.6 0 0 0 0-1.2zM3.2 3.4 2.9 3A.6.6 0 0 0 2 4l.3.3a.6.6 0 1 0 .9-.8zm9.6 9.6.3.3a.6.6 0 0 0 .9-.9l-.3-.3a.6.6 0 1 0-.9.9zM3.2 12.6l-.3.3a.6.6 0 1 0 .9.9l.3-.4a.6.6 0 1 0-.9-.8zM12.8 3.4l.3-.4a.6.6 0 0 0-.9-.9l-.3.3a.6.6 0 1 0 .9 1z"/></svg>
-      </button>
-      <select id="lang-switch" class="lang-switch" aria-label="Language"></select>
-    </div>
+    <!-- Unified 48px topbar -->
+    <header class="topbar">
+      <!-- Tabs: shown when the backend reports features.discover -->
+      <nav id="tabs" class="tabs hidden" role="tablist">
+        <button type="button" class="tab" role="tab" data-tab="library" data-i18n="tabLibrary"></button>
+        <button type="button" class="tab" role="tab" data-tab="feed" data-i18n="tabFeed"></button>
+        <button type="button" class="tab" role="tab" data-tab="projects" data-i18n="tabProjects"></button>
+      </nav>
 
-    <!-- Tabs: only shown when the backend reports features.discover -->
-    <nav id="tabs" class="tabs hidden" role="tablist">
-      <button type="button" class="tab" role="tab" data-tab="feed" data-i18n="tabFeed"></button>
-      <button type="button" class="tab" role="tab" data-tab="library" data-i18n="tabLibrary"></button>
-      <button type="button" class="tab" role="tab" data-tab="projects" data-i18n="tabProjects"></button>
-    </nav>
-
-    <!-- URL save banner -->
-    <div id="save-banner" class="save-banner hidden">
-      <span class="save-banner-text" id="save-banner-text"></span>
-      <button id="btn-banner-action" class="btn btn-primary btn-sm" type="button"></button>
-    </div>
-
-    <!-- Active filter chips -->
-    <div id="chips" class="chips hidden"></div>
-
-    <!-- Category bar: categories with counts + group actions -->
-    <div id="category-bar" class="category-bar">
-      <div id="category-list" class="category-list" role="tablist"></div>
-      <div class="category-tools">
-        <div class="split-btn">
-          <button id="btn-copy-links" class="cat-tool" type="button"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M5 1.5h7.5A1.5 1.5 0 0 1 14 3v8.5h-1.5V3H5zM2 5.5A1.5 1.5 0 0 1 3.5 4h6A1.5 1.5 0 0 1 11 5.5v8A1.5 1.5 0 0 1 9.5 15h-6A1.5 1.5 0 0 1 2 13.5zm1.5 0v8h6v-8z"/></svg><span class="cat-tool-label"></span></button>
-          <button id="btn-copy-format" class="cat-tool" type="button" aria-haspopup="menu"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path fill="currentColor" d="M3 6h10l-5 5z"/></svg></button>
-        </div>
-        <button id="btn-select-mode" class="cat-tool" type="button"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm.5 1.5v9h9v-9zm7.7 2.2 1 1L7 11.9 4.3 9.2l1-1L7 9.9z"/></svg><span class="cat-tool-label"></span></button>
+      <div class="omni-wrap">
+        <svg class="omni-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path fill="currentColor" d="M6.5 1.5a5 5 0 1 0 3.04 8.97l3.24 3.25a.75.75 0 1 0 1.06-1.06l-3.25-3.24A5 5 0 0 0 6.5 1.5ZM3 6.5a3.5 3.5 0 1 1 7 0 3.5 3.5 0 0 1-7 0Z"/>
+        </svg>
+        <input id="omnibox" class="omnibox" type="text" autocomplete="off" spellcheck="false">
+        <button id="btn-omni-clear" class="omni-clear hidden" type="button" aria-label="Clear">×</button>
+        <kbd class="omni-kbd">/</kbd>
       </div>
-    </div>
+
+      <div class="topbar-actions">
+        <button id="btn-filter" class="icon-btn" type="button" title="Filters" aria-label="Filters">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path fill="currentColor" d="M1.75 2.5A.75.75 0 0 1 2.5 1.75h11a.75.75 0 0 1 .56 1.25L10 7.56v4.69a.75.75 0 0 1-.33.62l-2.5 1.67A.75.75 0 0 1 6 13.92V7.56L1.94 3a.75.75 0 0 1-.19-.5Zm2.42.75L7.3 6.76a.75.75 0 0 1 .2.51v5.25l1-.67V7.27a.75.75 0 0 1 .2-.51l3.13-3.51H4.17Z"/>
+          </svg>
+        </button>
+        <button id="btn-import" class="icon-btn" type="button" title="Import" aria-label="Import">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path fill="currentColor" d="M8 1.5a.75.75 0 0 1 .75.75v6.44l1.97-1.97a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 7.78a.75.75 0 0 1 1.06-1.06l1.97 1.97V2.25A.75.75 0 0 1 8 1.5ZM2.5 11.75a.75.75 0 0 1 .75.75v.75c0 .14.11.25.25.25h9a.25.25 0 0 0 .25-.25v-.75a.75.75 0 0 1 1.5 0v.75A1.75 1.75 0 0 1 12.5 15h-9A1.75 1.75 0 0 1 1.75 13.25v-.75a.75.75 0 0 1 .75-.75Z"/>
+          </svg>
+        </button>
+        <button id="btn-settings" class="icon-btn" type="button" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path fill="currentColor" d="M8 5.25a2.75 2.75 0 1 0 0 5.5 2.75 2.75 0 0 0 0-5.5ZM6.5 8a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Z"/>
+            <path fill="currentColor" d="M6.88 1.25a1.25 1.25 0 0 0-1.22.98l-.23 1.04a4.97 4.97 0 0 0-1.03.6l-1.01-.34a1.25 1.25 0 0 0-1.48.56L.8 6.02a1.25 1.25 0 0 0 .26 1.56l.78.7a5 5 0 0 0 0 1.44l-.78.7a1.25 1.25 0 0 0-.26 1.56l1.11 1.93c.3.52.92.75 1.48.56l1.01-.34c.32.24.67.44 1.03.6l.23 1.04c.13.57.64.98 1.22.98h2.24c.58 0 1.09-.41 1.22-.98l.23-1.04c.36-.16.71-.36 1.03-.6l1.01.34c.56.19 1.18-.04 1.48-.56l1.11-1.93a1.25 1.25 0 0 0-.26-1.56l-.78-.7a5 5 0 0 0 0-1.44l.78-.7a1.25 1.25 0 0 0 .26-1.56L14.1 4.09a1.25 1.25 0 0 0-1.48-.56l-1.01.34a4.97 4.97 0 0 0-1.03-.6l-.23-1.04a1.25 1.25 0 0 0-1.22-.98H6.88Zm.13 1.5h1.98l.23 1.04c.06.28.25.51.51.62.4.16.78.38 1.12.65.22.17.52.22.79.13l1.01-.34.99 1.71-.78.7a.75.75 0 0 0-.23.69c.07.43.07.87 0 1.3a.75.75 0 0 0 .23.69l.78.7-.99 1.71-1.01-.34a.75.75 0 0 0-.79.13 3.5 3.5 0 0 1-1.12.65.75.75 0 0 0-.51.62l-.23 1.04H7.01l-.23-1.04a.75.75 0 0 0-.51-.62 3.5 3.5 0 0 1-1.12-.65.75.75 0 0 0-.79-.13l-1.01.34-.99-1.71.78-.7a.75.75 0 0 0 .23-.69 3.6 3.6 0 0 1 0-1.3.75.75 0 0 0-.23-.69l-.78-.7.99-1.71 1.01.34c.27.09.57.04.79-.13.34-.27.72-.49 1.12-.65a.75.75 0 0 0 .51-.62l.23-1.04Z"/>
+          </svg>
+        </button>
+        <button id="btn-theme" class="icon-btn" type="button" title="Theme" aria-label="Toggle theme">
+          <svg id="theme-icon-dark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path fill="currentColor" d="M8 11.25a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5Zm0-1.5a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5ZM8 .5a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1A.75.75 0 0 1 8 .5Zm0 12.5a.75.75 0 0 1 .75.75v1a.75.75 0 0 1-1.5 0v-1A.75.75 0 0 1 8 13ZM1.25 7.25h1a.75.75 0 0 1 0 1.5h-1a.75.75 0 0 1 0-1.5Zm12.5 0h1a.75.75 0 0 1 0 1.5h-1a.75.75 0 0 1 0-1.5ZM3.23 2.17a.75.75 0 0 1 1.06 0l.7.71a.75.75 0 1 1-1.06 1.06l-.7-.71a.75.75 0 0 1 0-1.06Zm8.48 8.48a.75.75 0 0 1 1.06 0l.7.71a.75.75 0 0 1-1.06 1.06l-.7-.71a.75.75 0 0 1 0-1.06Zm1.76-8.48a.75.75 0 0 1 0 1.06l-.7.71a.75.75 0 1 1-1.06-1.06l.7-.71a.75.75 0 0 1 1.06 0Zm-8.48 8.48a.75.75 0 0 1 0 1.06l-.7.71a.75.75 0 1 1-1.06-1.06l.7-.71a.75.75 0 0 1 1.06 0Z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
     <div id="copy-format-menu" class="menu-popover hidden" role="menu"></div>
-    <div id="selection-bar" class="selection-bar hidden"></div>
 
     <!-- Filter popover -->
     <div id="filter-popover" class="filter-popover hidden">
@@ -71,20 +67,87 @@
       <button id="btn-clear-filters" class="btn btn-link" type="button" data-i18n="clearFilters"></button>
     </div>
 
-    <!-- Content: list (compact) / list + detail (expanded) -->
+    <!-- 3-pane Library Workspace -->
     <div class="content">
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-section">
+          <div class="sidebar-heading" data-i18n="filterTag"></div>
+          <div id="category-list" class="category-list" role="tablist"></div>
+        </div>
+        <div class="sidebar-divider"></div>
+        <div id="status-section" class="sidebar-section">
+          <div class="sidebar-heading" data-i18n="filterStatus"></div>
+          <div id="status-list" class="status-list"></div>
+        </div>
+      </aside>
+
       <section id="results-pane" class="results-pane">
-        <div id="results-state" class="state-block hidden"></div>
-        <ul id="results-list" class="results-list"></ul>
-        <div id="results-more" class="results-more hidden"><button id="btn-more" class="btn btn-link" type="button">↓</button></div>
+        <div class="list-toolbar">
+          <button id="btn-sidebar-toggle" class="icon-btn icon-btn-sm" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">
+            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+              <path fill="currentColor" d="M2 2.75A1.75 1.75 0 0 1 3.75 1h8.5A1.75 1.75 0 0 1 14 2.75v10.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25V2.75Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .14.11.25.25.25H5.5V2.5H3.75ZM7 2.5v11h5.25a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25H7Z"/>
+            </svg>
+          </button>
+          <span id="list-title" class="list-title"></span>
+          <span class="toolbar-spacer"></span>
+          <select id="sort-select" class="sort-select" aria-label="Sort"></select>
+          <div class="split-btn">
+            <button id="btn-copy-links" class="cat-tool" type="button">
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M5 1.5h7.5A1.5 1.5 0 0 1 14 3v8.5h-1.5V3H5zM2 5.5A1.5 1.5 0 0 1 3.5 4h6A1.5 1.5 0 0 1 11 5.5v8A1.5 1.5 0 0 1 9.5 15h-6A1.5 1.5 0 0 1 2 13.5zm1.5 0v8h6v-8z"/></svg>
+              <span class="cat-tool-label"></span>
+            </button>
+            <button id="btn-copy-format" class="cat-tool" type="button" aria-haspopup="menu">
+              <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path fill="currentColor" d="M3 6h10l-5 5z"/></svg>
+            </button>
+          </div>
+          <button id="btn-select-mode" class="cat-tool" type="button">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm.5 1.5v9h9v-9zm7.7 2.2 1 1L7 11.9 4.3 9.2l1-1L7 9.9z"/></svg>
+            <span class="cat-tool-label"></span>
+          </button>
+        </div>
+
+        <!-- URL save banner -->
+        <div id="save-banner" class="save-banner hidden">
+          <span class="save-banner-text" id="save-banner-text"></span>
+          <button id="btn-banner-action" class="btn btn-primary btn-sm" type="button"></button>
+        </div>
+
+        <!-- Active filter chips -->
+        <div id="chips" class="chips hidden"></div>
+
+        <!-- Bulk selection bar -->
+        <div id="selection-bar" class="selection-bar hidden"></div>
+
+        <div class="results-scroll">
+          <div id="results-state" class="state-block hidden"></div>
+          <ul id="results-list" class="results-list"></ul>
+          <div id="results-more" class="results-more hidden"><button id="btn-more" class="btn btn-link" type="button">↓</button></div>
+        </div>
       </section>
+
       <section id="detail-pane" class="detail-pane hidden">
+        <div id="detail-empty" class="detail-empty">
+          <svg class="detail-empty-icon" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true">
+            <path fill="currentColor" d="M4.75 3A2.75 2.75 0 0 0 2 5.75v12.5A2.75 2.75 0 0 0 4.75 21h14.5A2.75 2.75 0 0 0 22 18.25V5.75A2.75 2.75 0 0 0 19.25 3H4.75ZM3.5 5.75c0-.69.56-1.25 1.25-1.25h4v15h-4a1.25 1.25 0 0 1-1.25-1.25V5.75Zm6.75 13.75v-15h9c.69 0 1.25.56 1.25 1.25v12.5c0 .69-.56 1.25-1.25 1.25h-9Z"/>
+          </svg>
+          <span class="detail-empty-text" data-i18n="detailEmpty"></span>
+        </div>
         <div id="detail-content" class="detail-content"></div>
       </section>
     </div>
+
     <section id="feed-pane" class="tab-pane hidden"></section>
     <section id="projects-pane" class="tab-pane hidden"></section>
-    <div class="statusbar"><span id="results-count"></span><span class="statusbar-hint" data-i18n="statusbarHint"></span></div>
+
+    <footer class="statusbar">
+      <div class="statusbar-left results-count-wrap">
+        <span id="results-count"></span>
+        <span class="statusbar-hint" data-i18n="statusbarHint"></span>
+      </div>
+      <div class="statusbar-right">
+        <select id="lang-switch" class="lang-switch" aria-label="Language"></select>
+      </div>
+    </footer>
   </div>
 
   <!-- Import modal -->

@@ -101,8 +101,15 @@ extendStrings('zh-CN', {
 
 const FORMAT_KEY = 'repo-shelf-link-format';
 const FORMATS = ['urls', 'markdown', 'named'];
+const STATUS_KEYS = ['inbox', 'to_investigate', 'tried', 'adopted', 'dismissed'];
 
 const $ = (sel) => document.querySelector(sel);
+
+export function categoryHue(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return h % 8;
+}
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -116,7 +123,20 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-async function copyText(text) {
+function copySvgIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('fill', 'currentColor');
+  path.setAttribute('d', 'M5 1.5h7.5A1.5 1.5 0 0 1 14 3v8.5h-1.5V3H5zM2 5.5A1.5 1.5 0 0 1 3.5 4h6A1.5 1.5 0 0 1 11 5.5v8A1.5 1.5 0 0 1 9.5 15h-6A1.5 1.5 0 0 1 2 13.5zm1.5 0v8h6v-8z');
+  svg.append(path);
+  return svg;
+}
+
+export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -165,28 +185,112 @@ export function mountCategories(ctx) {
   const untaggedActive = () => state.filters.untagged === 'true';
 
   // ---------------------------------------------------------------- bar
+  async function copyCategoryScope(tag, untagged, heading) {
+    try {
+      const params = ctx.listParamsFor ? ctx.listParamsFor({ tag, untagged }) : ctx.listParams();
+      const data = await api(`/api/repos/links?${params}`);
+      await copyItems(data.items, heading);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  function renderStatusList() {
+    const list = $('#status-list');
+    if (!list) return;
+    list.innerHTML = '';
+    const current = state.filters.status || '';
+    const pill = (value, label, dotClass) => el('button', {
+      type: 'button',
+      class: `status-chip${current === value ? ' active' : ''}`,
+      'aria-pressed': String(current === value),
+      onclick: () => {
+        const next = value && current === value ? '' : value;
+        ctx.setStatus?.(next);
+      },
+    }, dotClass ? el('span', { class: `dot ${dotClass}` }) : null, el('span', { class: 'status-label', text: label }));
+
+    list.append(pill('', t('catAll'), ''));
+    for (const s of STATUS_KEYS) {
+      list.append(pill(s, t(`status_${s}`), `dot-${s}`));
+    }
+  }
+
   function renderBar(data) {
     if (data) filterData = { tagCounts: data.tagCounts || [], untagged: data.untagged ?? 0, total: data.total ?? 0 };
     const list = $('#category-list');
     list.innerHTML = '';
-    const chip = (label, count, active, onClick, extraClass = '') => el('button', {
-      type: 'button',
-      class: `cat-chip${active ? ' active' : ''}${extraClass ? ` ${extraClass}` : ''}`,
-      role: 'tab',
-      'aria-selected': String(active),
-      onclick: onClick,
-    }, label, count !== null ? el('span', { class: 'cat-count', text: String(count) }) : null);
+    const chip = (label, count, active, onClick, { extraClass = '', hue = null, tag = '', untagged = '', heading = '', droppable = false } = {}) => {
+      const copyBtn = el('button', {
+        type: 'button',
+        class: 'cat-copy-btn',
+        title: t('catCopyThis'),
+        'aria-label': t('catCopyThis'),
+        onclick: (e) => {
+          e.stopPropagation();
+          copyCategoryScope(tag, untagged, heading);
+        },
+      }, copySvgIcon());
+      const dot = el('span', { class: 'cat-dot', ...(hue !== null ? { 'data-hue': String(hue) } : {}) });
+      const node = el('div', {
+        class: `cat-chip${active ? ' active' : ''}${extraClass ? ` ${extraClass}` : ''}`,
+        role: 'tab',
+        tabindex: '0',
+        'aria-selected': String(active),
+        onclick: onClick,
+        onkeydown: (e) => {
+          if (e.target.closest('.cat-copy-btn')) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onClick();
+          }
+        },
+      }, dot, el('span', { class: 'cat-label', text: label }), el('span', { class: 'cat-count', text: String(count) }), copyBtn);
+
+      if (droppable) {
+        node.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+          node.classList.add('drag-over');
+        });
+        node.addEventListener('dragleave', (e) => {
+          if (!node.contains(e.relatedTarget)) node.classList.remove('drag-over');
+        });
+        node.addEventListener('drop', (e) => {
+          e.preventDefault();
+          node.classList.remove('drag-over');
+          const id = Number(e.dataTransfer?.getData('text/plain'));
+          if (Number.isInteger(id) && id > 0) {
+            bulk([id], { add: [label] }, 'catDropped', label);
+          }
+        });
+      }
+      return node;
+    };
 
     list.append(chip(t('catAll'), filterData.total, !activeTag() && !untaggedActive(),
-      () => ctx.setCategory({ tag: '', untagged: '' })));
+      () => ctx.setCategory({ tag: '', untagged: '' }), { tag: '', untagged: '', heading: '' }));
     for (const { name, count } of filterData.tagCounts) {
-      list.append(chip(name, count, activeTag() === name, () => ctx.setCategory({ tag: name, untagged: '' })));
+      list.append(chip(name, count, activeTag() === name,
+        () => ctx.setCategory({ tag: name, untagged: '' }),
+        { hue: categoryHue(name), tag: name, untagged: '', heading: name, droppable: true }));
     }
     if (filterData.untagged > 0 || untaggedActive()) {
       list.append(chip(t('catUncategorized'), filterData.untagged, untaggedActive(),
-        () => ctx.setCategory({ tag: '', untagged: 'true' }), 'cat-chip-muted'));
+        () => ctx.setCategory({ tag: '', untagged: 'true' }),
+        { extraClass: 'cat-chip-muted', tag: '', untagged: 'true', heading: t('catUncategorized') }));
     }
-    list.append(chip(t('catManage'), null, false, openManager, 'cat-chip-manage'));
+    list.append(el('button', {
+      type: 'button',
+      class: 'cat-chip cat-chip-manage',
+      text: t('catManage'),
+      onclick: openManager,
+    }));
+
+    renderStatusList();
+
+    const listTitle = $('#list-title');
+    if (listTitle) listTitle.textContent = activeTag() || (untaggedActive() ? t('catUncategorized') : t('catAll'));
 
     $('#btn-copy-links .cat-tool-label').textContent = t('catCopyLinks');
     $('#btn-copy-links').title = t('catCopyLinksTitle');
@@ -204,12 +308,14 @@ export function mountCategories(ctx) {
     return data.items;
   }
 
-  async function copyItems(items) {
+  async function copyItems(items, headingOverride) {
     if (!items.length) {
       toast(t('catNothingToCopy'));
       return;
     }
-    const heading = activeTag() || (untaggedActive() ? t('catUncategorized') : '');
+    const heading = headingOverride !== undefined
+      ? headingOverride
+      : (activeTag() || (untaggedActive() ? t('catUncategorized') : ''));
     const ok = await copyText(formatLinks(items, format, heading));
     toast(ok ? t('catCopied', { count: items.length }) : t('errorGeneric'));
   }
@@ -523,12 +629,20 @@ export function mountCategories(ctx) {
   $('#btn-copy-format').addEventListener('click', (e) => {
     e.stopPropagation();
     const menu = $('#copy-format-menu');
+    if (!menu.classList.contains('hidden')) {
+      menu.classList.add('hidden');
+      return;
+    }
     renderFormatMenu();
+    menu.classList.remove('hidden');
     const r = $('#btn-copy-links').getBoundingClientRect();
-    menu.style.top = `${Math.round(r.bottom + 4)}px`;
-    menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - 220)))}px`;
+    const mw = menu.offsetWidth || 200;
+    const mh = menu.offsetHeight || 140;
+    const top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - mh - 8));
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8));
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.left = `${Math.round(left)}px`;
     menu.style.right = 'auto';
-    menu.classList.toggle('hidden');
   });
   document.addEventListener('click', (e) => {
     const menu = $('#copy-format-menu');
@@ -541,6 +655,8 @@ export function mountCategories(ctx) {
 
   return {
     renderBar,
+    renderStatusList,
+    copyCurrent,
     get selecting() { return selecting; },
     isSelected: (id) => selected.has(id),
     toggle,

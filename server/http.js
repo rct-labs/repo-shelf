@@ -163,6 +163,7 @@ export function createApp({ db, gh, jobs, config, pairingToken, publicDir, vendo
         language: sp.get('language') || null,
         archived: archivedParam === 'true' ? true : archivedParam === 'false' ? false : null,
         untagged: sp.get('untagged') === 'true',
+        sort: sp.get('sort') || null,
         limit: sp.get('limit'),
         offset: sp.get('offset'),
       });
@@ -187,6 +188,7 @@ export function createApp({ db, gh, jobs, config, pairingToken, publicDir, vendo
         language: sp.get('language') || null,
         archived: archivedParam === 'true' ? true : archivedParam === 'false' ? false : null,
         untagged: sp.get('untagged') === 'true',
+        sort: sp.get('sort') || null,
         limit: MAX_BULK_IDS,
         maxLimit: MAX_BULK_IDS,
         highlight: false,
@@ -387,6 +389,10 @@ export function createApp({ db, gh, jobs, config, pairingToken, publicDir, vendo
         return;
       }
       if (err instanceof BackupError) {
+        sendError(res, 400, err.code, err.message);
+        return;
+      }
+      if (err?.code === 'invalid_filter') {
         sendError(res, 400, err.code, err.message);
         return;
       }

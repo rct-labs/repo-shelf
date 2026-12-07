@@ -69,3 +69,38 @@ test('rename merges into an existing category; empty target deletes', () => {
   assert.equal(listFilterOptions(db).untagged, 4);
   assert.throws(() => renameTag(db, { from: '' }), /from is required/);
 });
+
+test('searchRepos sorts by saved, stars, pushed, name and rejects invalid sort', () => {
+  const db = openDatabase(':memory:');
+  const item = (id, name, { description = 'common tool', pushedAt = null, stars = null, readme = '' } = {}) => ({
+    githubId: id, owner: 'o', name, fullName: `o/${name}`, htmlUrl: `https://github.com/o/${name}`,
+    description, topics: [], language: 'TypeScript', licenseId: 'MIT', archived: false,
+    pushedAt, stars, defaultBranch: 'main',
+  });
+  upsertSource(db, item(1, 'zebra', { pushedAt: '2026-01-01T00:00:00Z', stars: 5 }), {});
+  upsertSource(db, item(2, 'Alpha', { description: 'other', pushedAt: '2026-03-01T00:00:00Z', stars: 50 }), { readme: 'common in readme' });
+  upsertSource(db, item(3, 'beta', { pushedAt: '2026-04-01T00:00:00Z', stars: null }), {});
+  upsertSource(db, item(4, 'gamma', { pushedAt: null, stars: 50 }), {});
+
+  db.prepare('UPDATE repos SET created_at = ? WHERE id = ?').run('2026-01-01T00:00:00Z', 1);
+  db.prepare('UPDATE repos SET created_at = ? WHERE id = ?').run('2026-01-02T00:00:00Z', 2);
+  db.prepare('UPDATE repos SET created_at = ? WHERE id = ?').run('2026-01-03T00:00:00Z', 3);
+  db.prepare('UPDATE repos SET created_at = ? WHERE id = ?').run('2026-01-04T00:00:00Z', 4);
+
+  const names = (opts) => searchRepos(db, opts).items.map((i) => i.row.name);
+
+  assert.deepEqual(names({ sort: 'stars' }), ['gamma', 'Alpha', 'zebra', 'beta']);
+  assert.deepEqual(names({ sort: 'pushed' }), ['beta', 'Alpha', 'zebra', 'gamma']);
+  assert.deepEqual(names({ sort: 'name' }), ['Alpha', 'beta', 'gamma', 'zebra']);
+  assert.deepEqual(names({ sort: 'saved' }), ['gamma', 'beta', 'Alpha', 'zebra']);
+  assert.deepEqual(names({ sort: null }), ['gamma', 'beta', 'Alpha', 'zebra']);
+
+  const savedQuery = searchRepos(db, { q: 'common', sort: 'saved' });
+  const nullQuery = searchRepos(db, { q: 'common', sort: null });
+  assert.deepEqual(savedQuery.items.map((i) => i.row.name), nullQuery.items.map((i) => i.row.name));
+  const ranks = savedQuery.items.map((i) => i.row.rank);
+  assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b));
+  assert.equal(savedQuery.items.at(-1).row.name, 'Alpha');
+
+  assert.throws(() => searchRepos(db, { sort: 'bogus' }), (err) => err.code === 'invalid_filter');
+});

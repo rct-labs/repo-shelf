@@ -155,6 +155,33 @@ const LIST_SELECT = `
          a.tags AS a_tags, a.projects AS a_projects, a.status,
          a.created_at AS a_created_at, a.updated_at AS a_updated_at`;
 
+const VALID_SORTS = new Set(['saved', 'stars', 'pushed', 'name']);
+
+function buildOrderBy(sort, hasTokens) {
+  const mode = sort === null || sort === '' ? 'saved' : sort;
+  if (!VALID_SORTS.has(mode)) {
+    throw Object.assign(new Error('invalid sort'), { code: 'invalid_filter' });
+  }
+  switch (mode) {
+    case 'stars':
+      return hasTokens
+        ? 'ORDER BY COALESCE(r.stars, -1) DESC, rank ASC, r.id DESC'
+        : 'ORDER BY COALESCE(r.stars, -1) DESC, r.id DESC';
+    case 'pushed':
+      return hasTokens
+        ? "ORDER BY COALESCE(r.pushed_at, '') DESC, rank ASC, r.id DESC"
+        : "ORDER BY COALESCE(r.pushed_at, '') DESC, r.id DESC";
+    case 'name':
+      return hasTokens
+        ? 'ORDER BY lower(r.name) ASC, rank ASC, r.id ASC'
+        : 'ORDER BY lower(r.name) ASC, r.id ASC';
+    default:
+      return hasTokens
+        ? 'ORDER BY rank ASC'
+        : 'ORDER BY r.created_at DESC, r.id DESC';
+  }
+}
+
 /**
  * Search or list repositories.
  * With a query: FTS5 keyword match (AND over tokens) ranked by weighted bm25
@@ -168,6 +195,7 @@ export function searchRepos(db, {
   language = null,
   archived = null,
   untagged = false,
+  sort = null,
   limit = 50,
   offset = 0,
   maxLimit = 200, // the link-export endpoint raises it
@@ -176,6 +204,7 @@ export function searchRepos(db, {
   limit = Math.min(Math.max(Number(limit) || 50, 1), maxLimit);
   offset = Math.max(Number(offset) || 0, 0);
   const tokens = tokenizeQuery(q);
+  const orderBy = buildOrderBy(sort, tokens.length > 0);
   const { clauses, params } = buildFilters({ status, tag, untagged, project, language, archived });
   const whereExtra = clauses.length ? ` AND ${clauses.join(' AND ')}` : '';
 
@@ -196,14 +225,14 @@ export function searchRepos(db, {
                  + CASE WHEN lower(r.name) = lower(@rawq) OR lower(r.full_name) = lower(@rawq)
                         THEN @boost ELSE 0 END) AS rank
        ${base}
-       ORDER BY rank ASC
+       ${orderBy}
        LIMIT @limit OFFSET @offset`,
     ).all({ match, rawq: String(q).trim(), boost: EXACT_NAME_BOOST, ...params, limit, offset });
   } else {
     const base = `FROM repos r LEFT JOIN annotations a ON a.repo_id = r.id WHERE 1 = 1${whereExtra}`;
     total = db.prepare(`SELECT COUNT(*) AS c ${base}`).get(params).c;
     rows = db.prepare(
-      `${LIST_SELECT} ${base} ORDER BY r.created_at DESC, r.id DESC LIMIT @limit OFFSET @offset`,
+      `${LIST_SELECT} ${base} ${orderBy} LIMIT @limit OFFSET @offset`,
     ).all({ ...params, limit, offset });
   }
 

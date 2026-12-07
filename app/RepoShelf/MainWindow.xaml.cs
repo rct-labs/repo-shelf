@@ -1,25 +1,83 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
-using System.Windows.Media.Animation;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Application = System.Windows.Application;
+using Color = System.Windows.Media.Color;
+using ColorConverter = System.Windows.Media.ColorConverter;
 
 namespace RepoShelf;
 
 public partial class MainWindow : Window
 {
-    private static readonly (double W, double H) BarSize = (640, 96);
-    private static readonly (double W, double H) CompactSize = (640, 500);
-    private static readonly (double W, double H) ExpandedSize = (1120, 720);
-    private static readonly (double W, double H) FeedSize = (900, 640);
+    private const string ThemeSettingKey = "ui.theme";
+    private const string WindowSettingKey = "ui.window";
+
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_CLOAK = 13;
+    private const int DWMWCP_ROUND = 2;
+
+    private const string MaximizeIconData = "M 0.5,0.5 H 9.5 V 9.5 H 0.5 Z";
+    private const string RestoreIconData = "M 2.5,2.5 V 0.5 H 9.5 V 7.5 H 7.5 M 0.5,2.5 H 7.5 V 9.5 H 0.5 Z";
+
+    private static readonly Geometry MaximizeIconGeometry = Geometry.Parse(MaximizeIconData);
+    private static readonly Geometry RestoreIconGeometry = Geometry.Parse(RestoreIconData);
+
+    private readonly Func<string, string?> _getSetting;
+    private readonly Action<string, string?> _setSetting;
+    private readonly DispatcherTimer _saveBoundsTimer;
+    private readonly DispatcherTimer _uncloakTimer;
+
+    private bool _isLight;
+    private bool _windowStateReady;
+    private bool _hasShownOnce;
+    private bool _uncloaked;
+    private bool _wasMaximized;
+    private Rect _lastNormalBounds = Rect.Empty;
 
     /// <summary>When false, closing the window hides it to the tray instead.</summary>
     public bool AllowClose { get; set; }
-    private bool _expanded;
 
-    public MainWindow()
+    private sealed record WindowStateDto(double left, double top, double width, double height, bool maximized);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    public MainWindow(Func<string, string?>? getSetting = null, Action<string, string?>? setSetting = null)
     {
+        _getSetting = getSetting ?? (_ => null);
+        _setSetting = setSetting ?? ((_, _) => { });
+
+        _saveBoundsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _saveBoundsTimer.Tick += (_, _) =>
+        {
+            _saveBoundsTimer.Stop();
+            SaveWindowState();
+        };
+
+        _uncloakTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        _uncloakTimer.Tick += (_, _) => UncloakAndActivate();
+
         InitializeComponent();
+
+        // Apply matching shell theme before any render to prevent startup flash.
+        _isLight = string.Equals(_getSetting(ThemeSettingKey), "light", StringComparison.OrdinalIgnoreCase);
+        ApplyShellTheme(_isLight);
+
+        RestoreWindowState();
+        UpdateMaximizeChrome();
+        _wasMaximized = WindowState == WindowState.Maximized;
+        _windowStateReady = true;
+
+        LocationChanged += (_, _) => OnBoundsChanged();
+        SizeChanged += (_, _) => OnBoundsChanged();
+        StateChanged += (_, _) => OnWindowStateChanged();
+
         try
         {
             var ico = Application.GetResourceStream(new Uri("pack://application:,,,/app.ico"))!.Stream;
@@ -29,79 +87,315 @@ public partial class MainWindow : Window
         catch { /* icon is cosmetic */ }
     }
 
+    /// <summary>
+    /// Shows the window cloaked on first launch so WebView2 initializes behind DWM
+    /// without a startup black flash, or uncloaks and activates on subsequent calls.
+    /// </summary>
+    public void PresentWindow()
+    {
+        if (!_hasShownOnce)
+        {
+            _hasShownOnce = true;
+            var hwnd = new WindowInteropHelper(this).EnsureHandle();
+            TrySetDwmAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
+            TrySetDwmAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, _isLight ? 0 : 1);
+            TrySetDwmAttribute(hwnd, DWMWA_CLOAK, 1);
+
+            _uncloakTimer.Start();
+            Show();
+            return;
+        }
+
+        if (!IsVisible)
+        {
+            Show();
+        }
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = _wasMaximized ? WindowState.Maximized : WindowState.Normal;
+        }
+        UncloakAndActivate();
+    }
+
     public async Task LoadAsync(string url)
     {
-        // WebView2 user data must be writable: keep it in the local app-data dir.
-        var userData = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "repo-shelf", "webview2");
-        Directory.CreateDirectory(userData);
-        var env = await CoreWebView2Environment.CreateAsync(null, userData);
-        await WebView.EnsureCoreWebView2Async(env);
-        WebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x10, 0x12, 0x14);
-        WebView.CoreWebView2.WebMessageReceived += OnWebMessage;
-        WebView.CoreWebView2.Navigate(url);
-        WebView.NavigationCompleted += (_, _) => LoadingText.Visibility = Visibility.Collapsed;
+        try
+        {
+            // WebView2 user data must be writable: keep it in the local app-data dir.
+            var userData = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "repo-shelf", "webview2");
+            Directory.CreateDirectory(userData);
+            var env = await CoreWebView2Environment.CreateAsync(null, userData);
+            await WebView.EnsureCoreWebView2Async(env);
+            WebView.DefaultBackgroundColor = GetWebViewBackgroundColor(_isLight);
+            WebView.CoreWebView2.WebMessageReceived += OnWebMessage;
+            WebView.NavigationCompleted += (_, _) => LoadingText.Visibility = Visibility.Collapsed;
+            WebView.CoreWebView2.Navigate(url);
+        }
+        catch
+        {
+            UncloakAndActivate();
+            throw;
+        }
     }
 
     private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         try
         {
-            var doc = System.Text.Json.JsonDocument.Parse(e.WebMessageAsJson);
-            var type = doc.RootElement.GetProperty("type").GetString();
-            if (type == "resize")
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("type", out var typeEl) || typeEl.ValueKind != JsonValueKind.String)
             {
-                var mode = doc.RootElement.GetProperty("mode").GetString();
-                AnimateTo(mode switch
+                return;
+            }
+            var type = typeEl.GetString();
+
+            if (type == "ready")
+            {
+                string? readyTheme = null;
+                if (root.TryGetProperty("theme", out var themeEl) && themeEl.ValueKind == JsonValueKind.String)
                 {
-                    "bar" => BarSize,
-                    "expanded" => ExpandedSize,
-                    "feed" => FeedSize,
-                    _ => CompactSize,
-                });
-                _expanded = mode == "expanded";
+                    readyTheme = themeEl.GetString();
+                }
+                else if (root.TryGetProperty("mode", out var modeEl) && modeEl.ValueKind == JsonValueKind.String)
+                {
+                    readyTheme = modeEl.GetString();
+                }
+                if (readyTheme is "light" or "dark")
+                {
+                    var light = readyTheme == "light";
+                    if (light != _isLight)
+                    {
+                        ApplyShellTheme(light);
+                        _setSetting(ThemeSettingKey, light ? "light" : "dark");
+                    }
+                }
+                LoadingText.Visibility = Visibility.Collapsed;
+                if (!_uncloaked)
+                {
+                    UncloakAndActivate();
+                }
             }
             else if (type == "theme")
             {
-                ApplyShellTheme(doc.RootElement.GetProperty("mode").GetString() == "light");
+                if (root.TryGetProperty("mode", out var modeEl) && modeEl.ValueKind == JsonValueKind.String)
+                {
+                    var light = modeEl.GetString() == "light";
+                    ApplyShellTheme(light);
+                    _setSetting(ThemeSettingKey, light ? "light" : "dark");
+                }
             }
+            else if (type == "hide")
+            {
+                Hide();
+            }
+            // "resize" is intentionally ignored: window geometry is user-managed and persisted.
         }
         catch { /* malformed host message: ignore */ }
     }
 
+    private void UncloakAndActivate()
+    {
+        if (!_uncloaked)
+        {
+            _uncloaked = true;
+            _uncloakTimer.Stop();
+            var hwnd = new WindowInteropHelper(this).Handle;
+            TrySetDwmAttribute(hwnd, DWMWA_CLOAK, 0);
+        }
+        Activate();
+    }
+
     private void ApplyShellTheme(bool light)
     {
-        // Keep the custom title bar in step with the web UI theme.
-        var bg = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(light ? "#f6f7f9" : "#101214")!;
-        var fg = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(light ? "#59636e" : "#8b938f")!;
-        Background = new System.Windows.Media.SolidColorBrush(bg);
-        TitleBar.Background = Background;
-        var fgBrush = new System.Windows.Media.SolidColorBrush(fg);
-        BtnMin.Foreground = fgBrush;
-        BtnClose.Foreground = fgBrush;
-        ((System.Windows.Controls.TextBlock)((System.Windows.Controls.StackPanel)TitleBar.Child).Children[1]).Foreground = fgBrush;
+        _isLight = light;
+        var bg = (Color)ColorConverter.ConvertFromString(light ? "#f7f8fa" : "#0e1015")!;
+        var fg = (Color)ColorConverter.ConvertFromString(light ? "#4b5563" : "#9ca3af")!;
+        var border = (Color)ColorConverter.ConvertFromString(light ? "#e5e7eb" : "#252a36")!;
+        var hover = (Color)ColorConverter.ConvertFromString(light ? "#12000000" : "#14ffffff")!;
+
+        var bgBrush = new SolidColorBrush(bg);
+        var fgBrush = new SolidColorBrush(fg);
+        var borderBrush = new SolidColorBrush(border);
+        var hoverBrush = new SolidColorBrush(hover);
+
+        Background = bgBrush;
+        OuterBorder.Background = bgBrush;
+        OuterBorder.BorderBrush = borderBrush;
+        TitleBar.Background = bgBrush;
+        TitleText.Foreground = fgBrush;
+        LoadingText.Foreground = fgBrush;
+
+        Resources["TitleFgBrush"] = fgBrush;
+        Resources["TitleHoverBrush"] = hoverBrush;
+
+        if (WebView.CoreWebView2 is not null)
+        {
+            WebView.DefaultBackgroundColor = GetWebViewBackgroundColor(light);
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        TrySetDwmAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, light ? 0 : 1);
     }
 
-    private void AnimateTo((double W, double H) size)
+    private static System.Drawing.Color GetWebViewBackgroundColor(bool light)
+        => light
+            ? System.Drawing.Color.FromArgb(0xf7, 0xf8, 0xfa)
+            : System.Drawing.Color.FromArgb(0x0e, 0x10, 0x15);
+
+    private void RestoreWindowState()
     {
-        var duration = new Duration(TimeSpan.FromMilliseconds(180));
-        BeginAnimation(WidthProperty, new DoubleAnimation(size.W, duration) { EasingFunction = new QuadraticEase() });
-        BeginAnimation(HeightProperty, new DoubleAnimation(size.H, duration) { EasingFunction = new QuadraticEase() });
+        var raw = _getSetting(WindowSettingKey);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+        try
+        {
+            var dto = JsonSerializer.Deserialize<WindowStateDto>(raw);
+            if (dto is null
+                || !double.IsFinite(dto.left)
+                || !double.IsFinite(dto.top)
+                || !double.IsFinite(dto.width)
+                || !double.IsFinite(dto.height))
+            {
+                return;
+            }
+
+            var vLeft = SystemParameters.VirtualScreenLeft;
+            var vTop = SystemParameters.VirtualScreenTop;
+            var vWidth = SystemParameters.VirtualScreenWidth;
+            var vHeight = SystemParameters.VirtualScreenHeight;
+            if (vWidth <= 0 || vHeight <= 0)
+            {
+                return;
+            }
+
+            var width = Math.Max(640d, dto.width);
+            var height = Math.Max(480d, dto.height);
+            if (vWidth >= 640d) width = Math.Min(width, vWidth);
+            if (vHeight >= 480d) height = Math.Min(height, vHeight);
+
+            var vRight = vLeft + vWidth;
+            var vBottom = vTop + vHeight;
+            var left = Math.Clamp(dto.left, vLeft, Math.Max(vLeft, vRight - width));
+            var top = Math.Clamp(dto.top, vTop, Math.Max(vTop, vBottom - height));
+
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = left;
+            Top = top;
+            Width = width;
+            Height = height;
+            _lastNormalBounds = new Rect(left, top, width, height);
+
+            if (dto.maximized)
+            {
+                WindowState = WindowState.Maximized;
+            }
+        }
+        catch { /* malformed stored bounds: keep first-run defaults */ }
     }
 
-    public void ResetToCompact()
+    private void OnBoundsChanged()
     {
-        _expanded = false;
-        Width = CompactSize.W;
-        Height = CompactSize.H;
+        if (WindowState == WindowState.Normal
+            && double.IsFinite(Left)
+            && double.IsFinite(Top)
+            && double.IsFinite(Width)
+            && double.IsFinite(Height)
+            && Width >= 640d
+            && Height >= 480d)
+        {
+            _lastNormalBounds = new Rect(Left, Top, Width, Height);
+        }
+        if (_windowStateReady && WindowState == WindowState.Normal)
+        {
+            ScheduleSaveWindowState();
+        }
+    }
+
+    private void OnWindowStateChanged()
+    {
+        UpdateMaximizeChrome();
+        if (WindowState != WindowState.Minimized)
+        {
+            _wasMaximized = WindowState == WindowState.Maximized;
+        }
+        if (_windowStateReady && WindowState != WindowState.Minimized)
+        {
+            ScheduleSaveWindowState();
+        }
+    }
+
+    private void UpdateMaximizeChrome()
+    {
+        var isMax = WindowState == WindowState.Maximized;
+        OuterBorder.Margin = isMax ? new Thickness(7) : new Thickness(0);
+        OuterBorder.BorderThickness = isMax ? new Thickness(0) : new Thickness(1);
+        MaxIcon.Data = isMax ? RestoreIconGeometry : MaximizeIconGeometry;
+        BtnMax.ToolTip = isMax ? "Restore" : "Maximize";
+    }
+
+    private void ScheduleSaveWindowState()
+    {
+        _saveBoundsTimer.Stop();
+        _saveBoundsTimer.Start();
+    }
+
+    private void SaveWindowState()
+    {
+        if (!_windowStateReady)
+        {
+            return;
+        }
+
+        Rect bounds;
+        if (WindowState == WindowState.Normal)
+        {
+            bounds = new Rect(Left, Top, Width, Height);
+        }
+        else
+        {
+            var rb = RestoreBounds;
+            bounds = rb != Rect.Empty && double.IsFinite(rb.Left) && double.IsFinite(rb.Top) && rb.Width >= 640d && rb.Height >= 480d
+                ? rb
+                : _lastNormalBounds;
+        }
+
+        if (bounds == Rect.Empty
+            || !double.IsFinite(bounds.Left)
+            || !double.IsFinite(bounds.Top)
+            || !double.IsFinite(bounds.Width)
+            || !double.IsFinite(bounds.Height)
+            || bounds.Width < 1d
+            || bounds.Height < 1d)
+        {
+            return;
+        }
+
+        var maximized = WindowState == WindowState.Maximized || (WindowState == WindowState.Minimized && _wasMaximized);
+        var dto = new WindowStateDto(bounds.Left, bounds.Top, bounds.Width, bounds.Height, maximized);
+        _setSetting(WindowSettingKey, JsonSerializer.Serialize(dto));
+    }
+
+    private static void TrySetDwmAttribute(IntPtr hwnd, int attribute, int value)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+        try
+        {
+            _ = DwmSetWindowAttribute(hwnd, attribute, ref value, sizeof(int));
+        }
+        catch { /* ignore on unsupported OS / non-DWM environments */ }
     }
 
     private static bool IsOnButton(object source)
     {
-        // OriginalSource may be the TextBlock/ButtonChrome inside the button —
-        // walk up the visual tree.
-        for (var d = source as DependencyObject; d is not null; d = System.Windows.Media.VisualTreeHelper.GetParent(d))
+        for (var d = source as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d))
         {
             if (d is System.Windows.Controls.Primitives.ButtonBase)
             {
@@ -113,33 +407,41 @@ public partial class MainWindow : Window
 
     private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        // Clicks on the window buttons must not start a drag (they would
-        // swallow the click and the buttons would appear dead).
         if (IsOnButton(e.OriginalSource))
         {
             return;
         }
         if (e.ClickCount == 2)
         {
-            AnimateTo(_expanded ? CompactSize : ExpandedSize);
-            _expanded = !_expanded;
+            ToggleMaximize();
             return;
         }
-        DragMove();
+        if (e.ButtonState == System.Windows.Input.MouseButtonState.Pressed)
+        {
+            DragMove();
+        }
     }
 
+    private void ToggleMaximize()
+        => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
     private void BtnMin_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void BtnMax_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
 
     private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        _saveBoundsTimer.Stop();
+        SaveWindowState();
         if (!AllowClose)
         {
             e.Cancel = true;
             Hide();
             return;
         }
+        _uncloakTimer.Stop();
         base.OnClosing(e);
     }
 }

@@ -265,7 +265,8 @@ public sealed class HttpApi
                 Archived: archivedParam == "true" ? true : archivedParam == "false" ? false : null,
                 Limit: int.TryParse(q["limit"], out var l) ? l : 50,
                 Offset: int.TryParse(q["offset"], out var o) ? o : 0,
-                Untagged: q["untagged"].FirstOrDefault() == "true"));
+                Untagged: q["untagged"].FirstOrDefault() == "true",
+                Sort: string.IsNullOrEmpty(q["sort"]) ? null : q["sort"].First()));
             var items = new JsonArray();
             foreach (var item in result.Items)
             {
@@ -304,7 +305,8 @@ public sealed class HttpApi
                 Offset: 0,
                 Untagged: q["untagged"].FirstOrDefault() == "true",
                 MaxLimit: RepoService.MaxBulkIds,
-                Highlight: false));
+                Highlight: false,
+                Sort: string.IsNullOrEmpty(q["sort"]) ? null : q["sort"].First()));
             var links = new JsonArray();
             foreach (var item in result.Items)
             {

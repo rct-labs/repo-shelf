@@ -261,7 +261,7 @@ async function main() {
     page.on('pageerror', (err) => { failures += 1; console.error(`  FAIL pageerror: ${err.message}`); });
     await page.goto(`http://127.0.0.1:${port}/`);
     await page.waitForSelector('#tabs:not(.hidden) .tab[data-tab="feed"]', { timeout: 10_000 });
-    check('Recommendations tab is the default', await page.evaluate(() => document.getElementById('app').dataset.tab === 'feed'));
+    check('Library tab is the default', await page.evaluate(() => document.getElementById('app').dataset.tab === 'library'));
 
     // ---- Projects tab: add (no network), then generate the profile -------
     await page.click('.tab[data-tab="projects"]');

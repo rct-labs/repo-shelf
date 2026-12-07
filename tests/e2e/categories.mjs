@@ -112,17 +112,22 @@ async function main() {
     await fetch(`${base}/api/settings/deepseek-key`, { method: 'PUT', headers, body: JSON.stringify({ token: 'sk-fake' }) });
 
     browser = await chromium.launch();
-    const context = await browser.newContext({ viewport: { width: 900, height: 640 }, locale: 'zh-CN' });
+    const context = await browser.newContext({ viewport: { width: 1080, height: 700 }, locale: 'zh-CN' });
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
     const page = await context.newPage();
     page.on('pageerror', (e) => check('no page errors', false, e.message));
     await page.goto(base);
     await page.evaluate(() => localStorage.setItem('repo-shelf-lang', 'zh-CN'));
     await page.reload();
-    await page.click('#tabs .tab[data-tab="library"]');
+    await page.waitForSelector('#tabs:not(.hidden) .tab[data-tab="library"].active');
     await page.waitForSelector('.result-item');
+    check('library tab is default on load', await page.evaluate(() => document.getElementById('app').dataset.tab === 'library'));
     const chipText = async () => page.$$eval('#category-list .cat-chip', (els) => els.map((e) => e.textContent.trim()));
     check('bar shows All and Uncategorized', (await chipText()).some((t) => t.startsWith('全部8')) && (await chipText()).some((t) => t.startsWith('未分类8')), (await chipText()).join(' | '));
+    check('category sidebar has no horizontal scrollbar', await page.evaluate(() => {
+      const el = document.getElementById('category-list');
+      return Boolean(el) && el.scrollWidth <= el.clientWidth;
+    }));
     await shot(page, '01-bar-uncategorized');
 
     // AI suggestions -> apply
@@ -136,6 +141,10 @@ async function main() {
     await page.click('#modal-categories [data-close]');
     const chips = await chipText();
     check('category bar shows counts after apply', chips.includes('前端视觉4') && chips.includes('金融量化3') && chips.includes('AI 智能体1') && !chips.some((t) => t.startsWith('未分类')), chips.join(' | '));
+    check('category sidebar still has no horizontal scrollbar after apply', await page.evaluate(() => {
+      const el = document.getElementById('category-list');
+      return Boolean(el) && el.scrollWidth <= el.clientWidth;
+    }));
 
     // Filter by category, copy its links
     await page.click('#category-list .cat-chip:has-text("金融量化")');
@@ -146,6 +155,17 @@ async function main() {
     let clip = await page.evaluate(() => navigator.clipboard.readText());
     const lines = clip.split('\n');
     check('copy links copies the whole category', lines.length === 3 && lines.every((l) => /^https:\/\/github\.com\/o\/(quant|ta-|ledger)/.test(l)), JSON.stringify(clip));
+
+    // Hover copy button on a non-active category copies its links without switching active category
+    const aiChip = page.locator('#category-list .cat-chip', { hasText: 'AI 智能体' });
+    await aiChip.hover();
+    await aiChip.locator('.cat-copy-btn').click();
+    await page.waitForTimeout(300);
+    clip = await page.evaluate(() => navigator.clipboard.readText());
+    const activeCat = await page.locator('#category-list .cat-chip.active .cat-label').textContent();
+    check('sidebar hover copy copies non-active category without switching',
+      clip.trim() === 'https://github.com/o/agent-runner' && activeCat === '金融量化' && (await page.locator('.result-item').count()) === 3,
+      JSON.stringify({ clip, activeCat }));
 
     // Markdown format
     await page.click('#btn-copy-format');
@@ -192,12 +212,42 @@ async function main() {
     check('delete category', !(await chipText()).some((t) => t.startsWith('精选')));
     await page.click('#modal-categories [data-close]');
 
-    // Detail pane quick picks
+    // Sort selector: switch to name (agent-runner first), then stars (shader-lab with 17 stars first)
+    await page.waitForFunction(() => document.querySelectorAll('#results-list .result-item').length === 8);
+    await page.selectOption('#sort-select', 'name');
+    await page.waitForFunction(() => document.querySelector('#results-list .result-item')?.textContent?.includes('agent-runner'));
+    await page.selectOption('#sort-select', 'stars');
+    await page.waitForFunction(() => document.querySelector('#results-list .result-item')?.textContent?.includes('shader-lab'));
+    const topItemText = await page.locator('#results-list .result-item').first().textContent();
+    check('sort by stars puts highest stars (17, shader-lab) first',
+      Boolean(topItemText?.includes('shader-lab') && topItemText?.includes('17')), topItemText || '');
+
+    // Detail pane quick picks (at 1080x700 3-pane wide view)
     await page.locator('.result-item').first().click();
-    await page.waitForSelector('#d-tags');
+    await page.waitForSelector('#detail-content #d-tags');
     const picks = await page.$$eval('.annotation-form .cat-chip', (els) => els.map((e) => e.textContent));
     check('detail shows category quick picks', picks.length === 3, picks.join(','));
     await shot(page, '05-detail-picks');
+
+    // Keyboard shortcut `c` in Library copies selected repo URL when focus is outside inputs
+    await page.locator('#detail-content .detail-desc').click();
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await page.keyboard.press('c');
+    await page.waitForTimeout(300);
+    clip = await page.evaluate(() => navigator.clipboard.readText());
+    check('keyboard shortcut c copies selected repo htmlUrl', clip.trim() === 'https://github.com/o/shader-lab', JSON.stringify(clip));
+
+    // Detail page Copy git clone + Copy URL buttons
+    await page.locator('#detail-content .detail-actions button', { hasText: '复制 git clone' }).click();
+    await page.waitForTimeout(300);
+    clip = await page.evaluate(() => navigator.clipboard.readText());
+    check('detail Copy git clone button works', clip.trim() === 'git clone https://github.com/o/shader-lab.git', JSON.stringify(clip));
+    await page.locator('#detail-content .detail-actions button', { hasText: '复制链接' }).click();
+    await page.waitForTimeout(300);
+    clip = await page.evaluate(() => navigator.clipboard.readText());
+    check('detail Copy URL button works', clip.trim() === 'https://github.com/o/shader-lab', JSON.stringify(clip));
   } finally {
     await browser?.close();
     child.kill();

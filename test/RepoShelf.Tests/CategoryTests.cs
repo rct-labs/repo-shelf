@@ -130,4 +130,51 @@ public class CategoryTests
         var ex = await Assert.ThrowsAsync<ServiceException>(() => suggester.SuggestAsync(null, "zh"));
         Assert.Equal("ai_not_configured", ex.Code);
     }
+
+    [Fact]
+    public void SortOrdersResultsAndValidates()
+    {
+        using var store = Store.Open(":memory:");
+        var repos = new RepoService(store, new GitHubClient(baseUrl: "http://unused"));
+        var search = new SearchService(store);
+
+        repos.UpsertSource(new RepoMeta(1, "o", "zebra", "o/zebra", "https://github.com/o/zebra", "common utility", new List<string>(), "TypeScript", "MIT", false, "2026-01-01T00:00:00Z", 5, "main"));
+        repos.UpsertSource(new RepoMeta(2, "o", "Alpha", "o/Alpha", "https://github.com/o/Alpha", "other", new List<string>(), "TypeScript", "MIT", false, "2026-03-01T00:00:00Z", 50, "main"), readme: "common in readme", readmeProvided: true);
+        repos.UpsertSource(new RepoMeta(3, "o", "beta", "o/beta", "https://github.com/o/beta", "common library", new List<string>(), "TypeScript", "MIT", false, "2026-04-01T00:00:00Z", null, "main"));
+        repos.UpsertSource(new RepoMeta(4, "o", "gamma", "o/gamma", "https://github.com/o/gamma", "common helper", new List<string>(), "TypeScript", "MIT", false, null, 50, "main"));
+
+        // Distinct created_at timestamps so default "saved" order is independent of sub-millisecond timing.
+        using (var cmd = store.Conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                UPDATE repos SET created_at = CASE id
+                    WHEN 1 THEN '2026-01-01T00:00:00Z'
+                    WHEN 2 THEN '2026-01-02T00:00:00Z'
+                    WHEN 3 THEN '2026-01-03T00:00:00Z'
+                    WHEN 4 THEN '2026-01-04T00:00:00Z'
+                END
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        static string[] Names(SearchService.SearchResult res) =>
+            res.Items.Select(i => i.Repo["name"]!.GetValue<string>()).ToArray();
+
+        Assert.Equal(new[] { "gamma", "Alpha", "zebra", "beta" }, Names(search.Search(new SearchService.SearchParams(Sort: "stars"))));
+        Assert.Equal(new[] { "beta", "Alpha", "zebra", "gamma" }, Names(search.Search(new SearchService.SearchParams(Sort: "pushed"))));
+        Assert.Equal(new[] { "Alpha", "beta", "gamma", "zebra" }, Names(search.Search(new SearchService.SearchParams(Sort: "name"))));
+        Assert.Equal(new[] { "gamma", "beta", "Alpha", "zebra" }, Names(search.Search(new SearchService.SearchParams(Sort: "saved"))));
+        Assert.Equal(new[] { "gamma", "beta", "Alpha", "zebra" }, Names(search.Search(new SearchService.SearchParams(Sort: null))));
+
+        var savedQuery = search.Search(new SearchService.SearchParams(Query: "common", Sort: "saved"));
+        var nullQuery = search.Search(new SearchService.SearchParams(Query: "common", Sort: null));
+        Assert.Equal(Names(nullQuery), Names(savedQuery));
+        var ranks = savedQuery.Items.Select(i => i.Rank!.Value).ToList();
+        Assert.Equal(ranks.OrderBy(r => r), ranks);
+        Assert.Equal("Alpha", Names(savedQuery)[^1]);
+
+        var ex = Assert.Throws<ServiceException>(() => search.Search(new SearchService.SearchParams(Sort: "bogus")));
+        Assert.Equal("invalid_filter", ex.Code);
+        Assert.Equal(400, ex.HttpStatus);
+    }
 }

@@ -149,15 +149,12 @@ public partial class App : Application
         }
         if (_window is null)
         {
-            _window = new MainWindow();
+            _window = new MainWindow(_service.Store.GetSetting, _service.Store.SetSetting);
+            _window.PresentWindow();
             _ = _window.LoadAsync(_service.BaseUrl);
+            return;
         }
-        if (!_window.IsVisible)
-        {
-            _window.Show();
-        }
-        _window.WindowState = WindowState.Normal;
-        _window.Activate();
+        _window.PresentWindow();
     }
 
     private async void Quit()

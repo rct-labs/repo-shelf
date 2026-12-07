@@ -4,12 +4,15 @@ import { t, getLanguage, setLanguage, detectLanguage, LANGUAGES } from '/i18n.js
 import { mount as mountFeed } from '/discover.js';
 import { mount as mountProjects } from '/projects.js';
 import { resolveReadmeResources } from '/readme-urls.js';
-import { mountCategories } from '/categories.js';
+import { mountCategories, categoryHue, copyText } from '/categories.js';
 
 const TOKEN = document.querySelector('meta[name="repo-shelf-token"]')?.content || '';
 
 // Theme: dark (default) / light, persisted in localStorage, mirrored to the host shell.
 const THEME_KEY = 'repo-shelf-theme';
+const SORT_KEY = 'repo-shelf-sort';
+const SIDEBAR_KEY = 'repo-shelf-sidebar';
+const SORT_OPTIONS = ['saved', 'stars', 'pushed', 'name'];
 
 // Function declaration: hoisted, safe to call during module init.
 function hostNotify(msg) {
@@ -67,9 +70,12 @@ async function api(path, { method = 'GET', body } = {}) {
 // State
 // ---------------------------------------------------------------------------
 
+const storedSort = localStorage.getItem(SORT_KEY);
+
 const state = {
   q: '',
   filters: { status: '', tag: '', language: '', project: '', archived: '', untagged: '' },
+  sort: SORT_OPTIONS.includes(storedSort) ? storedSort : 'saved',
   items: [],
   total: 0,
   offset: 0,
@@ -101,6 +107,11 @@ function applyStaticI18n() {
   $('#settings-gh-token').placeholder = t('settingsTokenPlaceholder');
   $('#settings-ds-key').placeholder = t('settingsTokenPlaceholderShort');
   $('#btn-filter').title = t('filters');
+  const sidebarBtn = $('#btn-sidebar-toggle');
+  if (sidebarBtn) {
+    sidebarBtn.title = t('sidebarToggle');
+    sidebarBtn.setAttribute('aria-label', t('sidebarToggle'));
+  }
 }
 
 function fillLanguageSwitch() {
@@ -134,6 +145,13 @@ function fillStaticSelects() {
   status.append(new Option(`${t('filterStatus')}: ${t('archivedAny')}`, ''));
   for (const s of STATUS_KEYS) status.append(new Option(t(`status_${s}`), s));
   status.value = current;
+
+  const sort = $('#sort-select');
+  if (sort) {
+    sort.innerHTML = '';
+    for (const s of SORT_OPTIONS) sort.append(new Option(t(`sort_${s}`), s));
+    sort.value = state.sort;
+  }
 
   $('#btn-clear-filters').textContent = t('clearFilters');
 }
@@ -192,33 +210,25 @@ function confirmDialog({ title, message, confirmLabel = t('confirm'), danger = t
 }
 
 // ---------------------------------------------------------------------------
-// Modes (bar <-> compact <-> expanded)
+// Modes (compact <-> expanded)
 // ---------------------------------------------------------------------------
 
-// Host window size: bar strip, feed size for the Recommendations/Projects
-// tabs, otherwise the Library's compact/expanded size.
-function syncWindowSize() {
+function expandApp() {
   const app = $('#app');
-  const mode = ['bar', 'compact', 'expanded'].find((m) => app.classList.contains(`mode-${m}`));
-  hostNotify({ type: 'resize', mode: mode !== 'bar' && state.tab !== 'library' ? 'feed' : mode });
+  app.classList.remove('mode-compact');
+  app.classList.add('mode-expanded');
+  $('#detail-pane').classList.remove('hidden');
 }
 
-function setMode(mode) {
+function collapseApp() {
   const app = $('#app');
-  if (app.classList.contains(`mode-${mode}`)) return;
-  app.classList.remove('mode-bar', 'mode-compact', 'mode-expanded');
-  app.classList.add(`mode-${mode}`);
-  $('#detail-pane').classList.toggle('hidden', mode !== 'expanded');
-  syncWindowSize();
-  if (mode !== 'expanded') {
-    state.selectedId = null;
-    state.selectedRepo = null;
-    document.querySelectorAll('.result-item.active').forEach((el) => el.classList.remove('active'));
-  }
+  app.classList.remove('mode-expanded');
+  app.classList.add('mode-compact');
+  $('#detail-pane').classList.add('hidden');
+  state.selectedId = null;
+  state.selectedRepo = null;
+  document.querySelectorAll('.result-item.active').forEach((el) => el.classList.remove('active'));
 }
-
-function expandApp() { setMode('expanded'); }
-function collapseApp() { setMode('compact'); }
 
 // ---------------------------------------------------------------------------
 // Tabs (Recommendations / Library / Projects; discovery tabs desktop-only)
@@ -240,17 +250,15 @@ function switchTab(tab) {
   });
   $('#feed-pane').classList.toggle('hidden', tab !== 'feed');
   $('#projects-pane').classList.toggle('hidden', tab !== 'projects');
-  if (tab !== 'library' && app.classList.contains('mode-expanded')) setMode('compact');
+  if (tab !== 'library' && app.classList.contains('mode-expanded')) collapseApp();
   if (previous === 'feed' && tab !== 'feed') feed?.hide();
   if (previous === 'projects' && tab !== 'projects') projects?.hide();
   if (tab === 'feed') feed?.show();
   if (tab === 'projects') projects?.show();
-  syncWindowSize();
 }
 
 function openRepoInLibrary(id) {
   switchTab('library');
-  if ($('#app').classList.contains('mode-bar')) setMode('compact');
   selectRepo(id);
 }
 
@@ -275,6 +283,40 @@ function initDiscovery() {
 // Search + results
 // ---------------------------------------------------------------------------
 
+const LANG_COLORS = {
+  TypeScript: '#3178c6',
+  JavaScript: '#f1e05a',
+  Python: '#3572A5',
+  Rust: '#dea584',
+  Go: '#00ADD8',
+  'C#': '#178600',
+  'C++': '#f34b7d',
+  C: '#555555',
+  Java: '#b07219',
+  HTML: '#e34c26',
+  CSS: '#563d7c',
+  Shell: '#89e051',
+  Ruby: '#701516',
+  Swift: '#F05138',
+  Kotlin: '#A97BFF',
+  Dart: '#00B4AB',
+  Vue: '#41b883',
+  Svelte: '#ff3e00',
+};
+
+function svgEl(viewBox, size, pathD) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', viewBox);
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('fill', 'currentColor');
+  path.setAttribute('d', pathD);
+  svg.append(path);
+  return svg;
+}
+
 function statusDot(status) {
   const dot = document.createElement('span');
   dot.className = `dot dot-${status}`;
@@ -292,6 +334,18 @@ function renderResults({ append = false } = {}) {
     const li = document.createElement('li');
     li.className = 'result-item' + (repo.id === state.selectedId ? ' active' : '');
     li.dataset.id = repo.id;
+    li.draggable = !cats?.selecting;
+    li.addEventListener('dragstart', (e) => {
+      if (cats?.selecting) {
+        e.preventDefault();
+        return;
+      }
+      e.dataTransfer.setData('text/plain', String(repo.id));
+      e.dataTransfer.effectAllowed = 'copy';
+    });
+
+    const head = document.createElement('div');
+    head.className = 'result-head';
 
     const name = document.createElement('div');
     name.className = 'result-name';
@@ -307,14 +361,67 @@ function renderResults({ append = false } = {}) {
     owner.className = 'owner';
     owner.textContent = `${repo.owner}/`;
     name.append(owner, document.createTextNode(repo.name));
-    li.append(name);
+    head.append(name);
+
+    const right = document.createElement('div');
+    right.className = 'result-right';
+    if (repo.stars != null) {
+      const stars = document.createElement('span');
+      stars.className = 'result-stars';
+      stars.textContent = `★ ${repo.stars}`;
+      right.append(stars);
+    }
+    const rowActions = document.createElement('div');
+    rowActions.className = 'row-actions';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'row-action-btn';
+    copyBtn.title = t('copyUrl');
+    copyBtn.setAttribute('aria-label', t('copyUrl'));
+    copyBtn.append(svgEl('0 0 16 16', 13, 'M5 1.5h7.5A1.5 1.5 0 0 1 14 3v8.5h-1.5V3H5zM2 5.5A1.5 1.5 0 0 1 3.5 4h6A1.5 1.5 0 0 1 11 5.5v8A1.5 1.5 0 0 1 9.5 15h-6A1.5 1.5 0 0 1 2 13.5zm1.5 0v8h6v-8z'));
+    copyBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      copyText(repo.htmlUrl).then((ok) => toast(ok ? t('copiedUrl') : t('errorGeneric')));
+    });
+    const openLink = document.createElement('a');
+    openLink.className = 'row-action-btn';
+    openLink.href = repo.htmlUrl;
+    openLink.target = '_blank';
+    openLink.rel = 'noopener noreferrer';
+    openLink.title = t('openOnGithub');
+    openLink.setAttribute('aria-label', t('openOnGithub'));
+    openLink.append(svgEl('0 0 16 16', 13, 'M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.75.75 0 0 1-1.06-1.06l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z'));
+    openLink.addEventListener('click', (e) => e.stopPropagation());
+    rowActions.append(copyBtn, openLink);
+    right.append(rowActions);
+    head.append(right);
+    li.append(head);
+
+    if (!snippet) {
+      const summary = (repo.annotation.reason || repo.description || '').trim();
+      if (summary) {
+        const desc = document.createElement('div');
+        desc.className = 'result-desc';
+        desc.textContent = summary;
+        li.append(desc);
+      }
+    }
 
     const meta = document.createElement('div');
     meta.className = 'result-meta';
-    const bits = [repo.language, repo.stars != null ? `★ ${repo.stars}` : null].filter(Boolean);
-    if (repo.archived) bits.push(t('archivedYes'));
-    if (repo.stale) bits.push(t('stale'));
-    if (bits.length) meta.append(bits.join(' · '));
+    if (repo.language) {
+      const langWrap = document.createElement('span');
+      langWrap.style.display = 'inline-flex';
+      langWrap.style.alignItems = 'center';
+      langWrap.style.gap = '4px';
+      const langDot = document.createElement('span');
+      langDot.className = 'lang-dot';
+      if (LANG_COLORS[repo.language]) langDot.style.background = LANG_COLORS[repo.language];
+      langWrap.append(langDot, document.createTextNode(repo.language));
+      meta.append(langWrap);
+    }
+    if (repo.archived) meta.append(badgeEl(t('archivedYes'), 'warn'));
+    if (repo.stale) meta.append(badgeEl(t('stale'), 'warn'));
     const tags = repo.annotation.tags || [];
     if (tags.length) {
       const cbox = document.createElement('span');
@@ -322,6 +429,7 @@ function renderResults({ append = false } = {}) {
       for (const tag of tags) {
         const c = document.createElement('span');
         c.className = 'result-cat';
+        c.dataset.hue = String(categoryHue(tag));
         c.textContent = tag;
         cbox.append(c);
       }
@@ -353,9 +461,21 @@ function renderResults({ append = false } = {}) {
 
   const stateBlock = $('#results-state');
   if (state.total === 0) {
-    stateBlock.textContent = state.libraryEmpty && !state.q && !hasActiveFilters()
+    stateBlock.innerHTML = '';
+    const msg = document.createElement('div');
+    msg.textContent = state.libraryEmpty && !state.q && !hasActiveFilters()
       ? t('emptyLibrary')
       : t('emptyResults');
+    stateBlock.append(msg);
+    if (state.q && (state.filters.tag || state.filters.untagged)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm btn-primary';
+      btn.style.marginTop = '12px';
+      btn.textContent = t('searchAllRepos');
+      btn.addEventListener('click', () => setCategory({ tag: '', untagged: '' }));
+      stateBlock.append(btn);
+    }
     stateBlock.classList.remove('hidden');
   } else {
     stateBlock.classList.add('hidden');
@@ -366,14 +486,25 @@ function hasActiveFilters() {
   return Object.values(state.filters).some(Boolean);
 }
 
+function toggleOmniClear() {
+  $('#btn-omni-clear')?.classList.toggle('hidden', !$('#omnibox').value);
+}
+
+function buildListParams(overrides = null) {
+  const params = new URLSearchParams();
+  if (state.q) params.set('q', state.q);
+  const filters = overrides ? { ...state.filters, ...overrides } : state.filters;
+  for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
+  if (state.sort && state.sort !== 'saved') params.set('sort', state.sort);
+  return params;
+}
+
 async function runSearch({ append = false } = {}) {
   if (!append) {
     state.offset = 0;
     state.items = [];
   }
-  const params = new URLSearchParams();
-  if (state.q) params.set('q', state.q);
-  for (const [k, v] of Object.entries(state.filters)) if (v) params.set(k, v);
+  const params = buildListParams();
   params.set('limit', String(state.pageSize));
   params.set('offset', String(state.offset));
   try {
@@ -392,14 +523,12 @@ let searchDebounce = null;
 let lookupSeq = 0;
 
 function onOmniboxInput() {
+  toggleOmniClear();
   clearTimeout(searchDebounce);
   searchDebounce = setTimeout(async () => {
     const text = $('#omnibox').value.trim();
     // Typing searches the library, whichever tab was showing.
     if (state.tab !== 'library') switchTab('library');
-    // Any typing or focus leaves bar mode and shows the list.
-    const app = $('#app');
-    if (app.classList.contains('mode-bar')) setMode('compact');
     const looksLikeUrl = /github\.com|^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(text);
     if (looksLikeUrl) {
       const seq = ++lookupSeq;
@@ -449,6 +578,7 @@ function renderSaveBanner() {
       $('#omnibox').value = '';
       state.detected = null;
       renderSaveBanner();
+      toggleOmniClear();
       state.q = '';
       runSearch();
       selectRepo(d.repo.id);
@@ -485,6 +615,7 @@ async function saveDetected() {
     $('#omnibox').value = '';
     state.detected = null;
     renderSaveBanner();
+    toggleOmniClear();
     await loadFilters();
     await runSearch();
     selectRepo(repoId);
@@ -523,6 +654,7 @@ function renderChips() {
       state.filters[key] = '';
       $(FILTER_SELECTS[key]).value = '';
       renderChips();
+      if (key === 'status') cats?.renderStatusList();
       runSearch();
     });
     chip.append(x);
@@ -589,7 +721,6 @@ async function loadFilters() {
 // Category bar: switch the active category (named tag or uncategorized).
 function setCategory({ tag = '', untagged = '' }) {
   if (state.tab !== 'library') switchTab('library');
-  if ($('#app').classList.contains('mode-bar')) setMode('compact');
   state.filters.tag = tag;
   state.filters.untagged = untagged;
   $('#filter-tag').value = tag;
@@ -598,11 +729,17 @@ function setCategory({ tag = '', untagged = '' }) {
   runSearch();
 }
 
+function setStatus(status = '') {
+  if (state.tab !== 'library') switchTab('library');
+  state.filters.status = status;
+  $('#filter-status').value = status;
+  renderChips();
+  cats?.renderStatusList();
+  runSearch();
+}
+
 function listParams() {
-  const params = new URLSearchParams();
-  if (state.q) params.set('q', state.q);
-  for (const [k, v] of Object.entries(state.filters)) if (v) params.set(k, v);
-  return params;
+  return buildListParams();
 }
 
 let cats = null;
@@ -613,7 +750,9 @@ function initCategories() {
     confirmDialog,
     state,
     listParams,
+    listParamsFor: buildListParams,
     setCategory,
+    setStatus,
     refresh: async () => { await loadFilters(); await runSearch(); },
     rerenderResults: () => renderResults(),
     aiEnabled: () => state.categorize,
@@ -723,15 +862,31 @@ function renderDetail(repo) {
   openBtn.href = repo.htmlUrl;
   openBtn.target = '_blank';
   openBtn.rel = 'noopener noreferrer';
+  const copyUrlBtn = document.createElement('button');
+  copyUrlBtn.type = 'button';
+  copyUrlBtn.className = 'btn';
+  copyUrlBtn.textContent = t('copyUrl');
+  copyUrlBtn.addEventListener('click', () => {
+    copyText(repo.htmlUrl).then((ok) => toast(ok ? t('copiedUrl') : t('errorGeneric')));
+  });
+  const copyCloneBtn = document.createElement('button');
+  copyCloneBtn.type = 'button';
+  copyCloneBtn.className = 'btn';
+  copyCloneBtn.textContent = t('copyClone');
+  copyCloneBtn.addEventListener('click', () => {
+    copyText(`git clone ${repo.htmlUrl}.git`).then((ok) => toast(ok ? t('copiedClone') : t('errorGeneric')));
+  });
   const refreshBtn = document.createElement('button');
+  refreshBtn.type = 'button';
   refreshBtn.className = 'btn';
   refreshBtn.textContent = t('refresh');
   refreshBtn.addEventListener('click', () => refreshRepo(repo.id));
   const deleteBtn = document.createElement('button');
+  deleteBtn.type = 'button';
   deleteBtn.className = 'btn btn-danger';
   deleteBtn.textContent = t('delete');
   deleteBtn.addEventListener('click', () => removeRepo(repo.id));
-  actions.append(openBtn, refreshBtn, deleteBtn);
+  actions.append(openBtn, copyUrlBtn, copyCloneBtn, refreshBtn, deleteBtn);
   pane.append(actions);
 
   // Annotation form
@@ -756,7 +911,7 @@ function renderDetail(repo) {
   form.querySelector('#d-notes').value = repo.annotation.notes;
   form.querySelector('#d-notes').placeholder = t('detailNotesPlaceholder');
   form.querySelector('#d-tags').value = repo.annotation.tags.join(', ');
-  // Quick-pick existing categories: click toggles it in the field.
+  // Quick-pick existing categories: click toggles & persists immediately without wiping edits.
   if (state.allTags?.length) {
     const tagsInput = form.querySelector('#d-tags');
     const picks = document.createElement('div');
@@ -772,11 +927,25 @@ function renderDetail(repo) {
       b.className = 'cat-chip';
       b.dataset.tag = tag;
       b.textContent = tag;
-      b.addEventListener('click', () => {
-        const current = splitCsv(tagsInput.value);
+      b.addEventListener('click', async () => {
+        const prevValue = tagsInput.value;
+        const current = splitCsv(prevValue);
         const next = current.includes(tag) ? current.filter((x) => x !== tag) : [...current, tag];
         tagsInput.value = next.join(', ');
         syncPicks();
+        try {
+          const { annotation } = await api(`/api/repos/${repo.id}/annotation`, {
+            method: 'PATCH',
+            body: { tags: next },
+          });
+          repo.annotation.tags = annotation.tags;
+          if (state.selectedRepo?.id === repo.id) state.selectedRepo.annotation.tags = annotation.tags;
+          loadFilters().then(() => runSearch());
+        } catch (err) {
+          tagsInput.value = prevValue;
+          syncPicks();
+          toast(err.retryable ? `${err.message} ${t('retryableHint')}` : err.message);
+        }
       });
       picks.append(b);
     }
@@ -788,6 +957,22 @@ function renderDetail(repo) {
   const statusSelect = form.querySelector('#d-status');
   for (const s of STATUS_KEYS) statusSelect.append(new Option(t(`status_${s}`), s));
   statusSelect.value = repo.annotation.status;
+  statusSelect.addEventListener('change', async () => {
+    const prevStatus = repo.annotation.status;
+    const nextStatus = statusSelect.value;
+    try {
+      const { annotation } = await api(`/api/repos/${repo.id}/annotation`, {
+        method: 'PATCH',
+        body: { status: nextStatus },
+      });
+      repo.annotation.status = annotation.status;
+      if (state.selectedRepo?.id === repo.id) state.selectedRepo.annotation.status = annotation.status;
+      loadFilters().then(() => runSearch());
+    } catch (err) {
+      statusSelect.value = prevStatus;
+      toast(err.retryable ? `${err.message} ${t('retryableHint')}` : err.message);
+    }
+  });
   const saveBtn = form.querySelector('#d-save');
   saveBtn.textContent = t('saveAnnotation');
   saveBtn.addEventListener('click', () => saveAnnotation(repo.id));
@@ -1200,7 +1385,26 @@ function bindModals() {
   });
 }
 
+function isTyping(target) {
+  return target instanceof HTMLElement
+    && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+}
+
 function init() {
+  const app = $('#app');
+  app.dataset.tab = 'library';
+  const sidebarCollapsed = localStorage.getItem(SIDEBAR_KEY) === 'collapsed';
+  app.classList.toggle('sidebar-collapsed', sidebarCollapsed);
+  const sidebarToggle = $('#btn-sidebar-toggle');
+  if (sidebarToggle) {
+    sidebarToggle.setAttribute('aria-expanded', String(!sidebarCollapsed));
+    sidebarToggle.addEventListener('click', () => {
+      const collapsed = app.classList.toggle('sidebar-collapsed');
+      localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'open');
+      sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+    });
+  }
+
   setLanguage(detectLanguage());
   applyI18n();
   $('#lang-switch').addEventListener('change', async (e) => {
@@ -1213,7 +1417,22 @@ function init() {
     feed?.rerender();
     projects?.rerender();
   });
+  $('#sort-select')?.addEventListener('change', (e) => {
+    state.sort = e.target.value;
+    localStorage.setItem(SORT_KEY, state.sort);
+    runSearch();
+  });
   $('#omnibox').addEventListener('input', onOmniboxInput);
+  $('#btn-omni-clear')?.addEventListener('click', () => {
+    clearTimeout(searchDebounce);
+    $('#omnibox').value = '';
+    state.q = '';
+    state.detected = null;
+    renderSaveBanner();
+    toggleOmniClear();
+    runSearch();
+    $('#omnibox').focus();
+  });
   $('#omnibox').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && state.detected?.valid) {
       e.preventDefault();
@@ -1221,33 +1440,103 @@ function init() {
     }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (document.querySelector('dialog[open]')) return; // dialogs close natively
-    if (cats?.closeMenus()) return;
-    if (!$('#filter-popover').classList.contains('hidden')) {
-      $('#filter-popover').classList.add('hidden');
+    if (e.key === 'Escape') {
+      if (document.querySelector('dialog[open]')) return; // dialogs close natively
+      if (cats?.closeMenus()) return;
+      if (!$('#filter-popover').classList.contains('hidden')) {
+        $('#filter-popover').classList.add('hidden');
+        return;
+      }
+      if (cats?.selecting && state.tab === 'library') {
+        cats.exitSelecting();
+        return;
+      }
+      if ($('#omnibox').value) {
+        clearTimeout(searchDebounce);
+        $('#omnibox').value = '';
+        state.q = '';
+        state.detected = null;
+        renderSaveBanner();
+        toggleOmniClear();
+        runSearch();
+        return;
+      }
+      if (window.innerWidth < 920 && app.classList.contains('mode-expanded')) {
+        collapseApp();
+        return;
+      }
+      hostNotify({ type: 'hide' });
       return;
     }
-    if (cats?.selecting && state.tab === 'library') {
-      cats.exitSelecting();
+
+    if (state.tab !== 'library' || document.querySelector('dialog[open]')) return;
+
+    const modOnly = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+    if ((e.key === '/' && !isTyping(e.target) && !e.ctrlKey && !e.altKey && !e.metaKey)
+      || (modOnly && e.key.toLowerCase() === 'k')) {
+      e.preventDefault();
+      const omni = $('#omnibox');
+      omni.focus();
+      omni.select();
       return;
     }
-    const app = $('#app');
-    if (app.classList.contains('mode-expanded')) {
-      collapseApp();
-    } else if (app.classList.contains('mode-compact')) {
-      // Compact -> bar: collapse to just the omnibox strip.
-      setMode('bar');
-    } else if ($('#omnibox').value) {
-      $('#omnibox').value = '';
-      state.q = '';
-      state.detected = null;
-      renderSaveBanner();
-      runSearch();
+
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+      if (!isTyping(e.target) && !window.getSelection()?.toString()) {
+        e.preventDefault();
+        cats?.copyCurrent();
+      }
+      return;
     }
-  });
-  $('#omnibox').addEventListener('focus', () => {
-    if ($('#app').classList.contains('mode-bar')) setMode('compact');
+
+    if (isTyping(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
+
+    if (e.key === 'ArrowDown' || e.key === 'j') {
+      e.preventDefault();
+      if (!state.items.length) return;
+      const idx = state.items.findIndex((i) => i.repo.id === state.selectedId);
+      const nextIdx = idx < 0 ? 0 : Math.min(state.items.length - 1, idx + 1);
+      const next = state.items[nextIdx];
+      if (next) {
+        if (next.repo.id !== state.selectedId) selectRepo(next.repo.id);
+        document.querySelector(`#results-list .result-item[data-id="${next.repo.id}"]`)?.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowUp' || e.key === 'k') {
+      e.preventDefault();
+      if (!state.items.length) return;
+      const idx = state.items.findIndex((i) => i.repo.id === state.selectedId);
+      const prevIdx = idx < 0 ? 0 : Math.max(0, idx - 1);
+      const prev = state.items[prevIdx];
+      if (prev) {
+        if (prev.repo.id !== state.selectedId) selectRepo(prev.repo.id);
+        document.querySelector(`#results-list .result-item[data-id="${prev.repo.id}"]`)?.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      if (e.target instanceof HTMLElement && e.target.closest('button, a, select, input, textarea')) return;
+      const targetId = state.selectedId ?? state.items[0]?.repo.id;
+      if (targetId != null) {
+        e.preventDefault();
+        selectRepo(targetId);
+      }
+      return;
+    }
+
+    if (e.key === 'c' && state.selectedRepo) {
+      e.preventDefault();
+      copyText(state.selectedRepo.htmlUrl).then((ok) => toast(ok ? t('copiedUrl') : t('errorGeneric')));
+      return;
+    }
+
+    if (e.key === 'o' && state.selectedRepo) {
+      e.preventDefault();
+      window.open(state.selectedRepo.htmlUrl, '_blank', 'noopener,noreferrer');
+    }
   });
   $('#btn-theme').addEventListener('click', () => {
     applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -1261,7 +1550,7 @@ function init() {
   bindModals();
   bindImportModal();
   bindSettingsModal();
-  loadFilters().then(() => runSearch());
+  const initialData = loadFilters().then(() => runSearch()).catch(() => {});
   // Pick up background refreshes without disturbing edits in the detail pane.
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) runSearch();
@@ -1269,7 +1558,7 @@ function init() {
   setInterval(() => {
     if (!document.hidden && state.tab === 'library' && !document.querySelector('dialog[open]')) runSearch();
   }, 60_000);
-  api('/api/settings')
+  const initialSettings = api('/api/settings')
     .then((data) => {
       state.discover = data?.features?.discover === true;
       state.categorize = data?.features?.categorize === true;
@@ -1277,9 +1566,11 @@ function init() {
     .catch(() => { state.discover = false; })
     .then(() => {
       if (state.discover) initDiscovery();
-      switchTab(state.discover ? 'feed' : 'library');
-      if (state.tab === 'library') $('#omnibox').focus();
+      switchTab('library');
     });
+  Promise.allSettled([initialData, initialSettings]).then(() => {
+    hostNotify({ type: 'ready', theme: document.documentElement.dataset.theme });
+  });
 }
 
 init();
