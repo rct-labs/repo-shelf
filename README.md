@@ -38,6 +38,16 @@ no cloud account, no AI service, no telemetry.
   status (Inbox / To investigate / Tried / Adopted / Dismissed). Personal
   fields are stored separately from source metadata and survive refreshes,
   renames, transfers and upstream unstars.
+- **Categories**: tags act as categories (e.g. Frontend & Visual, Finance).
+  The Library tab shows a category bar with counts (All / each category /
+  Uncategorized); one click filters. "Copy links" copies every link in the
+  current view — category, search and filters combined, not just the loaded
+  page — as plain URLs, a Markdown list or name + URL. "Select" enables
+  checkboxes (Shift-click for ranges, "Select all") to copy or add/remove a
+  category in bulk. "Organize" renames, merges or deletes categories, and on
+  the desktop can ask DeepSeek to suggest categories for uncategorized
+  repositories (metadata only; nothing is saved until you apply). Saving a
+  URL while a category is active files it there.
 - **Automatic refresh**: while the app runs, hourly batches update snapshots
   older than 24 hours, oldest first (at most 20 repositories per batch).
   Startup checks after 30 seconds; cooldown survives restarts and GitHub
@@ -154,6 +164,11 @@ directly.
 # .NET app (primary)
 dotnet build app/RepoShelf.slnx          # build
 dotnet test app/RepoShelf.slnx           # 69 unit/integration tests (hermetic)
+dotnet run --project tools/RepoShelf.ExitCheck -c Release # WPF shutdown deadlock regression
+dotnet run --project tools/RepoShelf.ExitCheck -c Release -- --async # async shutdown
+# Quit the installed desktop app first; exercises the actual tray Quit callback
+# with a temporary database and no changes to launch-at-login settings:
+dotnet run --project tools/RepoShelf.ExitCheck -c Release -- --desktop --background
 dotnet run --project tools/RepoShelf.PerfCheck -c Release   # 5,000-repo latency
 
 # Node reference implementation + browser smoke

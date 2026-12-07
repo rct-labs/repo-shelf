@@ -357,5 +357,75 @@ export function listFilterOptions(db) {
     `SELECT DISTINCT je.value AS project FROM annotations a, json_each(a.projects) je WHERE a.projects != '[]' ORDER BY project`,
   ).all().map((r) => r.project);
   const total = db.prepare('SELECT COUNT(*) AS c FROM repos').get().c;
-  return { languages, tags, projects, total };
+  const tagCounts = db.prepare(
+    `SELECT je.value AS name, COUNT(DISTINCT a.repo_id) AS count
+     FROM annotations a JOIN repos r ON r.id = a.repo_id, json_each(a.tags) je
+     WHERE a.tags != '[]' GROUP BY je.value ORDER BY count DESC, je.value`,
+  ).all();
+  const untagged = db.prepare(
+    `SELECT COUNT(*) AS c FROM repos r LEFT JOIN annotations a ON a.repo_id = r.id
+     WHERE json_array_length(COALESCE(a.tags, '[]')) = 0`,
+  ).get().c;
+  return { languages, tags, tagCounts, untagged, projects, total };
+}
+
+export const MAX_TAGS_PER_REPO = 50;
+export const MAX_TAG_LENGTH = 100;
+export const MAX_BULK_IDS = 5000;
+
+function readLabelList(value, field) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_TAGS_PER_REPO || value.some((v) => typeof v !== 'string' || v.length > MAX_TAG_LENGTH)) {
+    throw new ServiceError('invalid_field', 400, `${field} must be an array of up to ${MAX_TAGS_PER_REPO} strings of at most ${MAX_TAG_LENGTH} characters`);
+  }
+  return [...new Set(value.map((v) => v.trim()).filter(Boolean))];
+}
+
+/** Add and/or remove categories (tags) on many repositories in one transaction. */
+export function bulkUpdateTags(db, body = {}) {
+  const { ids } = body;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_BULK_IDS || ids.some((id) => !Number.isInteger(id))) {
+    throw new ServiceError('invalid_field', 400, `ids must be a non-empty array of up to ${MAX_BULK_IDS} repository ids`);
+  }
+  const add = readLabelList(body.add, 'add');
+  const remove = readLabelList(body.remove, 'remove');
+  if (!add.length && !remove.length) throw new ServiceError('invalid_field', 400, 'Supply categories to add or remove');
+  let updated = 0;
+  db.transaction(() => {
+    for (const id of new Set(ids)) {
+      if (!db.prepare('SELECT id FROM repos WHERE id = ?').get(id)) continue;
+      ensureAnnotation(db, id);
+      const current = parseJsonArray(db.prepare('SELECT tags FROM annotations WHERE repo_id = ?').get(id).tags);
+      let next = current.filter((t) => !remove.includes(t));
+      for (const t of add) if (!next.includes(t)) next.push(t);
+      next = next.slice(0, MAX_TAGS_PER_REPO);
+      if (next.length === current.length && next.every((t, i) => t === current[i])) continue;
+      db.prepare('UPDATE annotations SET tags = ?, updated_at = ? WHERE repo_id = ?').run(JSON.stringify(next), now(), id);
+      updated += 1;
+    }
+  })();
+  return { updated };
+}
+
+/** Rename a category everywhere, or delete it when `to` is empty. */
+export function renameTag(db, { from, to } = {}) {
+  const src = typeof from === 'string' ? from.trim() : '';
+  const dst = typeof to === 'string' ? to.trim() : '';
+  if (!src || src.length > MAX_TAG_LENGTH || dst.length > MAX_TAG_LENGTH) {
+    throw new ServiceError('invalid_field', 400, `from is required; names are at most ${MAX_TAG_LENGTH} characters`);
+  }
+  const rows = db.prepare(
+    'SELECT a.repo_id AS id, a.tags FROM annotations a WHERE EXISTS (SELECT 1 FROM json_each(a.tags) je WHERE je.value = ?)',
+  ).all(src);
+  db.transaction(() => {
+    for (const row of rows) {
+      const next = [];
+      for (const t of parseJsonArray(row.tags)) {
+        const v = t === src ? dst : t;
+        if (v && !next.includes(v)) next.push(v);
+      }
+      db.prepare('UPDATE annotations SET tags = ?, updated_at = ? WHERE repo_id = ?').run(JSON.stringify(next), now(), row.id);
+    }
+  })();
+  return { updated: rows.length };
 }

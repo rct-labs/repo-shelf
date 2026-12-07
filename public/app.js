@@ -4,6 +4,7 @@ import { t, getLanguage, setLanguage, detectLanguage, LANGUAGES } from '/i18n.js
 import { mount as mountFeed } from '/discover.js';
 import { mount as mountProjects } from '/projects.js';
 import { resolveReadmeResources } from '/readme-urls.js';
+import { mountCategories } from '/categories.js';
 
 const TOKEN = document.querySelector('meta[name="repo-shelf-token"]')?.content || '';
 
@@ -68,7 +69,7 @@ async function api(path, { method = 'GET', body } = {}) {
 
 const state = {
   q: '',
-  filters: { status: '', tag: '', language: '', project: '', archived: '' },
+  filters: { status: '', tag: '', language: '', project: '', archived: '', untagged: '' },
   items: [],
   total: 0,
   offset: 0,
@@ -80,6 +81,7 @@ const state = {
   libraryEmpty: false,
   detected: null, // { valid, fullName, found, repo }
   discover: false, // backend reports features.discover (desktop service only)
+  categorize: false, // backend reports features.categorize (AI category suggestions)
   tab: 'library', // feed | library | projects
 };
 
@@ -293,7 +295,14 @@ function renderResults({ append = false } = {}) {
 
     const name = document.createElement('div');
     name.className = 'result-name';
-    name.append(statusDot(repo.annotation.status));
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'result-check';
+    check.tabIndex = -1;
+    check.checked = Boolean(cats?.isSelected(repo.id));
+    check.setAttribute('aria-label', repo.fullName);
+    if (check.checked) li.classList.add('checked');
+    name.append(check, statusDot(repo.annotation.status));
     const owner = document.createElement('span');
     owner.className = 'owner';
     owner.textContent = `${repo.owner}/`;
@@ -305,8 +314,20 @@ function renderResults({ append = false } = {}) {
     const bits = [repo.language, repo.stars != null ? `★ ${repo.stars}` : null].filter(Boolean);
     if (repo.archived) bits.push(t('archivedYes'));
     if (repo.stale) bits.push(t('stale'));
-    meta.textContent = bits.join(' · ');
-    if (meta.textContent) li.append(meta);
+    if (bits.length) meta.append(bits.join(' · '));
+    const tags = repo.annotation.tags || [];
+    if (tags.length) {
+      const cbox = document.createElement('span');
+      cbox.className = 'result-cats';
+      for (const tag of tags) {
+        const c = document.createElement('span');
+        c.className = 'result-cat';
+        c.textContent = tag;
+        cbox.append(c);
+      }
+      meta.append(cbox);
+    }
+    if (meta.childNodes.length) li.append(meta);
 
     if (snippet) {
       const sn = document.createElement('div');
@@ -314,10 +335,18 @@ function renderResults({ append = false } = {}) {
       sn.innerHTML = snippet; // server-escaped, contains only <mark> markup
       li.append(sn);
     }
-    li.addEventListener('click', () => selectRepo(repo.id));
+    li.addEventListener('click', (e) => {
+      if (cats?.selecting) {
+        e.preventDefault();
+        cats.toggle(repo, e.shiftKey);
+        return;
+      }
+      selectRepo(repo.id);
+    });
     frag.append(li);
   }
   list.append(frag);
+  cats?.onResultsRendered();
 
   $('#results-count').textContent = t('resultsCount', { count: state.total });
   $('#results-more').classList.toggle('hidden', state.items.length >= state.total);
@@ -427,6 +456,15 @@ function renderSaveBanner() {
   } else {
     btn.textContent = t('saveIt');
     btn.onclick = saveDetected;
+    // Saving while a category is active files the repository under it.
+    const cat = cats?.activeCategory();
+    if (cat) {
+      const into = document.createElement('span');
+      into.className = 'badge ok';
+      into.style.marginLeft = '6px';
+      into.textContent = t('catSaveInto', { name: cat });
+      text.append(into);
+    }
   }
 }
 
@@ -437,7 +475,11 @@ async function saveDetected() {
   btn.disabled = true;
   btn.textContent = t('savingIn');
   try {
-    const result = await api('/api/repos', { method: 'POST', body: { url: `https://github.com/${d.fullName}` } });
+    const cat = cats?.activeCategory();
+    const result = await api('/api/repos', {
+      method: 'POST',
+      body: { url: `https://github.com/${d.fullName}`, ...(cat ? { tags: [cat] } : {}) },
+    });
     const repoId = result.repo.id;
     toast(result.outcome === 'created' ? t('addCreated') : t('addAlready'));
     $('#omnibox').value = '';
@@ -463,7 +505,8 @@ const FILTER_SELECTS = { status: '#filter-status', tag: '#filter-tag', language:
 function renderChips() {
   const box = $('#chips');
   box.innerHTML = '';
-  const active = Object.entries(state.filters).filter(([, v]) => v);
+  // Category (tag / uncategorized) is shown by the category bar instead.
+  const active = Object.entries(state.filters).filter(([k, v]) => v && k !== 'tag' && k !== 'untagged');
   box.classList.toggle('hidden', active.length === 0);
   $('#btn-filter').classList.toggle('active', active.length > 0);
   for (const [key, value] of active) {
@@ -502,14 +545,17 @@ function bindFilters() {
   for (const [key, sel] of Object.entries(FILTER_SELECTS)) {
     $(sel).addEventListener('change', (e) => {
       state.filters[key] = e.target.value;
+      if (key === 'tag') state.filters.untagged = '';
       renderChips();
+      cats?.renderBar();
       runSearch();
     });
   }
   $('#btn-clear-filters').addEventListener('click', () => {
-    state.filters = { status: '', tag: '', language: '', project: '', archived: '' };
+    state.filters = { status: '', tag: '', language: '', project: '', archived: '', untagged: '' };
     for (const sel of Object.values(FILTER_SELECTS)) $(sel).value = '';
     renderChips();
+    cats?.renderBar();
     runSearch();
   });
 }
@@ -530,9 +576,48 @@ async function loadFilters() {
     fill('#filter-language', data.languages, 'filterLanguage');
     fill('#filter-project', data.projects, 'filterProject');
     fillStaticSelects();
+    state.allTags = data.tags;
+    // A category that no longer exists (renamed/deleted) falls back to All.
+    if (state.filters.tag && !data.tags.includes(state.filters.tag)) state.filters.tag = '';
+    $('#filter-tag').value = state.filters.tag;
+    cats?.renderBar(data);
   } catch {
     state.libraryEmpty = false;
   }
+}
+
+// Category bar: switch the active category (named tag or uncategorized).
+function setCategory({ tag = '', untagged = '' }) {
+  if (state.tab !== 'library') switchTab('library');
+  if ($('#app').classList.contains('mode-bar')) setMode('compact');
+  state.filters.tag = tag;
+  state.filters.untagged = untagged;
+  $('#filter-tag').value = tag;
+  renderChips();
+  cats?.renderBar();
+  runSearch();
+}
+
+function listParams() {
+  const params = new URLSearchParams();
+  if (state.q) params.set('q', state.q);
+  for (const [k, v] of Object.entries(state.filters)) if (v) params.set(k, v);
+  return params;
+}
+
+let cats = null;
+function initCategories() {
+  cats = mountCategories({
+    api,
+    toast,
+    confirmDialog,
+    state,
+    listParams,
+    setCategory,
+    refresh: async () => { await loadFilters(); await runSearch(); },
+    rerenderResults: () => renderResults(),
+    aiEnabled: () => state.categorize,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -671,6 +756,34 @@ function renderDetail(repo) {
   form.querySelector('#d-notes').value = repo.annotation.notes;
   form.querySelector('#d-notes').placeholder = t('detailNotesPlaceholder');
   form.querySelector('#d-tags').value = repo.annotation.tags.join(', ');
+  // Quick-pick existing categories: click toggles it in the field.
+  if (state.allTags?.length) {
+    const tagsInput = form.querySelector('#d-tags');
+    const picks = document.createElement('div');
+    picks.className = 'cat-picks';
+    picks.style.marginTop = '4px';
+    const syncPicks = () => {
+      const current = splitCsv(tagsInput.value);
+      picks.querySelectorAll('.cat-chip').forEach((b) => b.classList.toggle('active', current.includes(b.dataset.tag)));
+    };
+    for (const tag of state.allTags) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cat-chip';
+      b.dataset.tag = tag;
+      b.textContent = tag;
+      b.addEventListener('click', () => {
+        const current = splitCsv(tagsInput.value);
+        const next = current.includes(tag) ? current.filter((x) => x !== tag) : [...current, tag];
+        tagsInput.value = next.join(', ');
+        syncPicks();
+      });
+      picks.append(b);
+    }
+    tagsInput.addEventListener('input', syncPicks);
+    tagsInput.closest('.field').append(picks);
+    syncPicks();
+  }
   form.querySelector('#d-projects').value = repo.annotation.projects.join(', ');
   const statusSelect = form.querySelector('#d-status');
   for (const s of STATUS_KEYS) statusSelect.append(new Option(t(`status_${s}`), s));
@@ -1094,6 +1207,7 @@ function init() {
     setLanguage(e.target.value);
     applyI18n();
     renderChips();
+    cats?.renderBar();
     renderResults();
     if (state.selectedRepo) renderDetail(state.selectedRepo);
     feed?.rerender();
@@ -1109,8 +1223,13 @@ function init() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (document.querySelector('dialog[open]')) return; // dialogs close natively
+    if (cats?.closeMenus()) return;
     if (!$('#filter-popover').classList.contains('hidden')) {
       $('#filter-popover').classList.add('hidden');
+      return;
+    }
+    if (cats?.selecting && state.tab === 'library') {
+      cats.exitSelecting();
       return;
     }
     const app = $('#app');
@@ -1138,6 +1257,7 @@ function init() {
     runSearch({ append: true });
   });
   bindFilters();
+  initCategories();
   bindModals();
   bindImportModal();
   bindSettingsModal();
@@ -1150,7 +1270,10 @@ function init() {
     if (!document.hidden && state.tab === 'library' && !document.querySelector('dialog[open]')) runSearch();
   }, 60_000);
   api('/api/settings')
-    .then((data) => { state.discover = data?.features?.discover === true; })
+    .then((data) => {
+      state.discover = data?.features?.discover === true;
+      state.categorize = data?.features?.categorize === true;
+    })
     .catch(() => { state.discover = false; })
     .then(() => {
       if (state.discover) initDiscovery();

@@ -47,7 +47,13 @@ public sealed class SearchService
         string? Language = null,
         bool? Archived = null,
         int Limit = 50,
-        int Offset = 0);
+        int Offset = 0,
+        // Only repositories without any category (tag).
+        bool Untagged = false,
+        // Upper bound for Limit; the link-export endpoint raises it.
+        int MaxLimit = 200,
+        // Matched fields/snippets need README text; link export skips them.
+        bool Highlight = true);
 
     public sealed record SearchItem(JsonObject Repo, List<string> MatchedFields, string Snippet, string? SnippetField, double? Rank);
 
@@ -56,7 +62,7 @@ public sealed class SearchService
     public SearchResult Search(SearchParams p)
     {
         var tokens = Tokenizer.TokenizeQuery(p.Query);
-        var limit = Math.Clamp(p.Limit <= 0 ? 50 : p.Limit, 1, 200);
+        var limit = Math.Clamp(p.Limit <= 0 ? 50 : p.Limit, 1, Math.Max(1, p.MaxLimit));
         var offset = Math.Max(p.Offset, 0);
 
         var clauses = new List<string>();
@@ -71,6 +77,10 @@ public sealed class SearchService
         if (p.Tag is not null)
         {
             clauses.Add("EXISTS (SELECT 1 FROM json_each(COALESCE(a.tags, '[]')) ft WHERE ft.value = $tag)");
+        }
+        if (p.Untagged)
+        {
+            clauses.Add("json_array_length(COALESCE(a.tags, '[]')) = 0");
         }
         if (p.Project is not null)
         {
@@ -183,7 +193,8 @@ public sealed class SearchService
             // only when a keyword search needs it for matched-field detection
             // and snippet generation.
             var readmes = new Dictionary<long, string>();
-            if (tokens.Count > 0 && rows.Count > 0)
+            var highlight = p.Highlight && tokens.Count > 0;
+            if (highlight && rows.Count > 0)
             {
                 using var cmd = _store.Conn.CreateCommand();
                 cmd.CommandText = $"SELECT id, readme FROM repos WHERE readme IS NOT NULL AND id IN ({string.Join(',', rows.Select(r => r.Repo["id"]!.GetValue<long>()))})";
@@ -202,10 +213,10 @@ public sealed class SearchService
             var items = rows.Select(row =>
             {
                 var id = row.Repo["id"]!.GetValue<long>();
-                var highlight = tokens.Count > 0
+                var marks = highlight
                     ? Highlight(row.Repo, readmes.GetValueOrDefault(id), matchers)
                     : (new List<string>(), "", (string?)null);
-                return new SearchItem(row.Repo, highlight.Item1, highlight.Item2, highlight.Item3, row.Rank);
+                return new SearchItem(row.Repo, marks.Item1, marks.Item2, marks.Item3, row.Rank);
             }).ToList();
             return new SearchResult(total, items, tokens);
         }

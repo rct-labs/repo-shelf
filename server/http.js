@@ -17,7 +17,7 @@ import path from 'node:path';
 
 import { STATUSES } from './db.js';
 import { APP_VERSION } from './config.js';
-import { ServiceError, saveRepo, getRepo, updateAnnotation, deleteRepo, refreshRepo, listFilterOptions, toRecord, findByFullName } from './repos.js';
+import { ServiceError, saveRepo, getRepo, updateAnnotation, deleteRepo, refreshRepo, listFilterOptions, toRecord, findByFullName, bulkUpdateTags, renameTag, MAX_BULK_IDS } from './repos.js';
 import { parseGitHubRepoUrl } from './normalize.js';
 import { searchRepos } from './search.js';
 import { exportData, importData, BackupError } from './backup.js';
@@ -162,6 +162,7 @@ export function createApp({ db, gh, jobs, config, pairingToken, publicDir, vendo
         project: sp.get('project') || null,
         language: sp.get('language') || null,
         archived: archivedParam === 'true' ? true : archivedParam === 'false' ? false : null,
+        untagged: sp.get('untagged') === 'true',
         limit: sp.get('limit'),
         offset: sp.get('offset'),
       });
@@ -172,6 +173,39 @@ export function createApp({ db, gh, jobs, config, pairingToken, publicDir, vendo
         return { repo: { ...record, hasReadme }, matchedFields, snippet, snippetField, rank: row.rank ?? null };
       });
       return sendJson(res, 200, { ok: true, data: { total: result.total, items } });
+    }
+
+    // Every link of the current result set (same query + filters, no paging).
+    if (req.method === 'GET' && p === '/api/repos/links') {
+      const sp = url.searchParams;
+      const archivedParam = sp.get('archived');
+      const result = searchRepos(db, {
+        q: sp.get('q') || '',
+        status: sp.get('status') || null,
+        tag: sp.get('tag') || null,
+        project: sp.get('project') || null,
+        language: sp.get('language') || null,
+        archived: archivedParam === 'true' ? true : archivedParam === 'false' ? false : null,
+        untagged: sp.get('untagged') === 'true',
+        limit: MAX_BULK_IDS,
+        maxLimit: MAX_BULK_IDS,
+        highlight: false,
+      });
+      const items = result.items.map(({ row }) => {
+        const record = toRecord(row);
+        return { id: record.id, fullName: record.fullName, htmlUrl: record.htmlUrl, description: record.description, tags: record.annotation.tags };
+      });
+      return sendJson(res, 200, { ok: true, data: { total: result.total, items } });
+    }
+
+    if (req.method === 'POST' && p === '/api/repos/bulk-tags') {
+      const body = await readJson(req, JSON_LIMIT);
+      return sendJson(res, 200, { ok: true, data: bulkUpdateTags(db, body) });
+    }
+
+    if (req.method === 'POST' && p === '/api/tags/rename') {
+      const body = await readJson(req, JSON_LIMIT);
+      return sendJson(res, 200, { ok: true, data: renameTag(db, body) });
     }
 
     if (req.method === 'GET' && p === '/api/repos/lookup') {

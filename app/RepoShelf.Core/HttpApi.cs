@@ -264,7 +264,8 @@ public sealed class HttpApi
                 Language: string.IsNullOrEmpty(q["language"]) ? null : q["language"].First(),
                 Archived: archivedParam == "true" ? true : archivedParam == "false" ? false : null,
                 Limit: int.TryParse(q["limit"], out var l) ? l : 50,
-                Offset: int.TryParse(q["offset"], out var o) ? o : 0));
+                Offset: int.TryParse(q["offset"], out var o) ? o : 0,
+                Untagged: q["untagged"].FirstOrDefault() == "true"));
             var items = new JsonArray();
             foreach (var item in result.Items)
             {
@@ -283,6 +284,79 @@ public sealed class HttpApi
                 ["ok"] = true,
                 ["data"] = new JsonObject { ["total"] = result.Total, ["items"] = items },
             });
+            return;
+        }
+
+        // Every link of the current result set (same query + filters as
+        // GET /api/repos, no paging), for "copy this group's links".
+        if (method == "GET" && path == "/api/repos/links")
+        {
+            var q = ctx.Request.Query;
+            var archivedParam = q["archived"].FirstOrDefault();
+            var result = _host.Search.Search(new SearchService.SearchParams(
+                Query: q["q"].FirstOrDefault() ?? "",
+                Status: string.IsNullOrEmpty(q["status"]) ? null : q["status"].First(),
+                Tag: string.IsNullOrEmpty(q["tag"]) ? null : q["tag"].First(),
+                Project: string.IsNullOrEmpty(q["project"]) ? null : q["project"].First(),
+                Language: string.IsNullOrEmpty(q["language"]) ? null : q["language"].First(),
+                Archived: archivedParam == "true" ? true : archivedParam == "false" ? false : null,
+                Limit: RepoService.MaxBulkIds,
+                Offset: 0,
+                Untagged: q["untagged"].FirstOrDefault() == "true",
+                MaxLimit: RepoService.MaxBulkIds,
+                Highlight: false));
+            var links = new JsonArray();
+            foreach (var item in result.Items)
+            {
+                links.Add(new JsonObject
+                {
+                    ["id"] = item.Repo["id"]!.GetValue<long>(),
+                    ["fullName"] = item.Repo["fullName"]?.GetValue<string>(),
+                    ["htmlUrl"] = item.Repo["htmlUrl"]?.GetValue<string>(),
+                    ["description"] = item.Repo["description"]?.GetValue<string>() ?? "",
+                    ["tags"] = item.Repo["annotation"]?["tags"]?.DeepClone(),
+                });
+            }
+            await SendJson(ctx, 200, new JsonObject
+            {
+                ["ok"] = true,
+                ["data"] = new JsonObject { ["total"] = result.Total, ["items"] = links },
+            });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/repos/bulk-tags")
+        {
+            var body = await ReadJsonBody(ctx) ?? new JsonObject();
+            await SendJson(ctx, 200, new JsonObject { ["ok"] = true, ["data"] = repos.BulkUpdateTags(body) });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/tags/rename")
+        {
+            var body = await ReadJsonBody(ctx) ?? new JsonObject();
+            var from = body["from"] is JsonValue fv && fv.TryGetValue<string>(out var fs) ? fs : null;
+            var to = body["to"] is JsonValue tv && tv.TryGetValue<string>(out var ts) ? ts : null;
+            await SendJson(ctx, 200, new JsonObject { ["ok"] = true, ["data"] = repos.RenameTag(from, to) });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/categories/suggest")
+        {
+            var body = await ReadJsonBody(ctx) ?? new JsonObject();
+            List<long>? ids = null;
+            if (body["ids"] is JsonArray idArr)
+            {
+                if (!idArr.All(x => RepoService.TryReadId(x, out _)))
+                {
+                    throw new ServiceException("invalid_field", 400, "ids must be an array of repository ids");
+                }
+                ids = idArr.Select(x => { RepoService.TryReadId(x, out var id); return id; }).ToList();
+            }
+            var lang = body["lang"] is JsonValue lv && lv.TryGetValue<string>(out var ls) ? ls : "zh";
+            var suggester = _host.Feature(h => new CategorySuggester(h.Store, h.Repos, h.DeepSeek));
+            var data = await suggester.SuggestAsync(ids, lang, ctx.RequestAborted);
+            await SendJson(ctx, 200, new JsonObject { ["ok"] = true, ["data"] = data });
             return;
         }
 
@@ -470,7 +544,7 @@ public sealed class HttpApi
                     ["pairingToken"] = _host.PairingToken,
                     ["githubTokenSet"] = store.GetSetting("github_token") is not null,
                     ["deepseekKeySet"] = store.GetSetting("deepseek_api_key") is not null,
-                    ["features"] = new JsonObject { ["discover"] = true },
+                    ["features"] = new JsonObject { ["discover"] = true, ["categorize"] = true },
                     ["statuses"] = new JsonArray(Store.Statuses.Select(s => JsonValue.Create(s)).ToArray()),
                 },
             });

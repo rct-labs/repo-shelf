@@ -1,0 +1,212 @@
+// Browser check for categories: starts the desktop service
+// (`RepoShelf.exe --service`, temp data dir, fake DeepSeek, unreachable
+// GitHub), seeds a library through /api/restore, then drives the real UI in
+// headless Chromium: AI suggestions -> apply, category bar counts, copy a
+// category's links, multi-select -> add/remove category, rename/delete.
+// REPO_SHELF_SERVER_BIN points at an existing RepoShelf.exe.
+// SCREENSHOT_DIR (optional) saves screenshots of the main states.
+
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..', '..');
+const shotDir = process.env.SCREENSHOT_DIR || '';
+const log = (...a) => console.log('[categories]', ...a);
+let failures = 0;
+function check(name, ok, detail = '') {
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
+  if (!ok) failures += 1;
+}
+
+const NAMES = ['react-motion-kit', 'three-scenes', 'css-glow', 'quant-backtest', 'ta-indicators', 'ledger-sync', 'agent-runner', 'shader-lab'];
+
+function fakeDeepSeek() {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      calls.push(body);
+      const user = JSON.parse(body).messages.find((m) => m.role === 'user').content;
+      const assignments = [...user.matchAll(/"id":(\d+),"repo":"o\/([\w-]+)"/g)].map(([, id, name]) => ({
+        id: Number(id),
+        categories: /quant|ta-|ledger/.test(name) ? ['金融量化'] : /agent/.test(name) ? ['AI 智能体'] : ['前端视觉'],
+      }));
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ assignments }) } }] }));
+    });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, calls, port: server.address().port })));
+}
+
+function resolveServiceBin() {
+  if (process.env.REPO_SHELF_SERVER_BIN) return process.env.REPO_SHELF_SERVER_BIN;
+  log('building app/RepoShelf (Release)…');
+  const r = spawnSync('dotnet', ['build', 'app/RepoShelf/RepoShelf.csproj', '-c', 'Release', '--nologo', '-v', 'q'], {
+    cwd: rootDir, encoding: 'utf8', env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en' },
+  });
+  if (r.status !== 0) {
+    process.stdout.write(`${r.stdout || ''}${r.stderr || ''}`.split('\n').slice(-30).join('\n'));
+    throw new Error('dotnet build failed');
+  }
+  return path.join(rootDir, 'app', 'RepoShelf', 'bin', 'Release', 'net10.0-windows', 'win-x64', 'RepoShelf.exe');
+}
+
+function freePort() {
+  return new Promise((resolve) => {
+    const s = http.createServer();
+    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+  });
+}
+
+async function waitForHealth(port) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) return; } catch { /* retry */ }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('service did not become healthy');
+}
+
+const shot = async (page, name) => {
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, `${name}.png`) });
+};
+
+async function main() {
+  const ds = await fakeDeepSeek();
+  const port = await freePort();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-shelf-cat-'));
+  const token = 'cat-e2e-token';
+  const child = spawn(resolveServiceBin(), ['--service'], {
+    env: {
+      ...process.env,
+      REPO_SHELF_PORT: String(port),
+      REPO_SHELF_DATA_DIR: dataDir,
+      REPO_SHELF_TOKEN: token,
+      REPO_SHELF_GITHUB_API: 'http://127.0.0.1:9', // never reach GitHub
+      REPO_SHELF_DEEPSEEK_API: `http://127.0.0.1:${ds.port}`,
+    },
+    stdio: 'ignore',
+  });
+  let browser;
+  try {
+    await waitForHealth(port);
+    const base = `http://127.0.0.1:${port}`;
+    const headers = { 'x-reposhelf-token': token, 'content-type': 'application/json' };
+    const now = new Date().toISOString();
+    const repos = NAMES.map((name, i) => ({
+      githubId: 1000 + i, owner: 'o', name, fullName: `o/${name}`, htmlUrl: `https://github.com/o/${name}`,
+      description: `${name} description`, topics: [], language: 'TypeScript', licenseId: 'MIT', archived: false,
+      pushedAt: now, stars: 10 + i, defaultBranch: 'main', readme: `# ${name}`, readmeTruncated: false,
+      fetchedAt: now, refreshStatus: 'ok', starredUpstream: false, seenInImport: false, createdAt: now,
+      annotation: null,
+    }));
+    let r = await fetch(`${base}/api/restore?mode=merge`, { method: 'POST', headers, body: JSON.stringify({ app: 'repo-shelf', version: 1, repos }) });
+    check('seed library via restore', r.ok, String(r.status));
+    await fetch(`${base}/api/settings/deepseek-key`, { method: 'PUT', headers, body: JSON.stringify({ token: 'sk-fake' }) });
+
+    browser = await chromium.launch();
+    const context = await browser.newContext({ viewport: { width: 900, height: 640 }, locale: 'zh-CN' });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    const page = await context.newPage();
+    page.on('pageerror', (e) => check('no page errors', false, e.message));
+    await page.goto(base);
+    await page.evaluate(() => localStorage.setItem('repo-shelf-lang', 'zh-CN'));
+    await page.reload();
+    await page.click('#tabs .tab[data-tab="library"]');
+    await page.waitForSelector('.result-item');
+    const chipText = async () => page.$$eval('#category-list .cat-chip', (els) => els.map((e) => e.textContent.trim()));
+    check('bar shows All and Uncategorized', (await chipText()).some((t) => t.startsWith('全部8')) && (await chipText()).some((t) => t.startsWith('未分类8')), (await chipText()).join(' | '));
+    await shot(page, '01-bar-uncategorized');
+
+    // AI suggestions -> apply
+    await page.click('#category-list .cat-chip-manage');
+    await page.click('#categories-body .cat-ai button');
+    await page.waitForSelector('.cat-ai-group', { timeout: 15_000 });
+    check('AI request sent only metadata', ds.calls.length === 1 && !ds.calls[0].includes('# react-motion-kit'));
+    await shot(page, '02-ai-suggestions');
+    await page.click('#categories-body .cat-ai .btn-primary');
+    await page.waitForFunction(() => document.querySelectorAll('#categories-body .cat-manage-row').length === 3);
+    await page.click('#modal-categories [data-close]');
+    const chips = await chipText();
+    check('category bar shows counts after apply', chips.includes('前端视觉4') && chips.includes('金融量化3') && chips.includes('AI 智能体1') && !chips.some((t) => t.startsWith('未分类')), chips.join(' | '));
+
+    // Filter by category, copy its links
+    await page.click('#category-list .cat-chip:has-text("金融量化")');
+    await page.waitForFunction(() => document.querySelectorAll('.result-item').length === 3);
+    await shot(page, '03-category-filtered');
+    await page.click('#btn-copy-links');
+    await page.waitForTimeout(300);
+    let clip = await page.evaluate(() => navigator.clipboard.readText());
+    const lines = clip.split('\n');
+    check('copy links copies the whole category', lines.length === 3 && lines.every((l) => /^https:\/\/github\.com\/o\/(quant|ta-|ledger)/.test(l)), JSON.stringify(clip));
+
+    // Markdown format
+    await page.click('#btn-copy-format');
+    await page.click('#copy-format-menu .menu-item:nth-of-type(2)');
+    await page.waitForTimeout(300);
+    clip = await page.evaluate(() => navigator.clipboard.readText());
+    check('markdown format has heading and list', clip.startsWith('## 金融量化 (3)') && clip.includes('- [o/quant-backtest](https://github.com/o/quant-backtest)'), JSON.stringify(clip.slice(0, 120)));
+
+    // Multi-select in All: add two repos to a new category
+    await page.click('#category-list .cat-chip:has-text("全部")');
+    await page.waitForFunction(() => document.querySelectorAll('.result-item').length === 8);
+    await page.click('#btn-select-mode');
+    const items = page.locator('.result-item');
+    await items.nth(0).click();
+    await items.nth(2).click({ modifiers: ['Shift'] });
+    check('shift-click selects a range', (await page.textContent('#selection-bar .sel-count')).includes('3'));
+    await shot(page, '04-multi-select');
+    await page.click('#selection-bar .btn-primary');
+    await page.fill('#assign-input', '收藏精选');
+    await page.click('#btn-assign-confirm');
+    await page.waitForFunction(() => [...document.querySelectorAll('#category-list .cat-chip')].some((e) => e.textContent.trim() === '收藏精选3'));
+    check('bulk add creates category with 3 repos', true);
+
+    // Remove one from that category
+    await page.click('#category-list .cat-chip:has-text("收藏精选")');
+    await page.waitForFunction(() => document.querySelectorAll('.result-item').length === 3);
+    await page.locator('.result-item').nth(0).click();
+    await page.click('#selection-bar button:has-text("移出")');
+    await page.waitForFunction(() => document.querySelectorAll('.result-item').length === 2);
+    check('bulk remove takes repo out of category', true);
+    await page.click('#btn-select-mode');
+
+    // Rename + delete via manager
+    await page.click('#category-list .cat-chip-manage');
+    const row = page.locator('.cat-manage-row', { hasText: '收藏精选' });
+    await row.locator('button', { hasText: '重命名' }).click();
+    await page.fill('.cat-rename-input', '精选');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.cat-manage-name')].some((e) => e.textContent === '精选'));
+    check('rename category', (await chipText()).includes('精选2'), (await chipText()).join(' | '));
+    await page.locator('.cat-manage-row', { hasText: '精选' }).locator('button', { hasText: '删除' }).click();
+    await page.click('#btn-confirm');
+    await page.waitForFunction(() => ![...document.querySelectorAll('.cat-manage-name')].some((e) => e.textContent === '精选'));
+    check('delete category', !(await chipText()).some((t) => t.startsWith('精选')));
+    await page.click('#modal-categories [data-close]');
+
+    // Detail pane quick picks
+    await page.locator('.result-item').first().click();
+    await page.waitForSelector('#d-tags');
+    const picks = await page.$$eval('.annotation-form .cat-chip', (els) => els.map((e) => e.textContent));
+    check('detail shows category quick picks', picks.length === 3, picks.join(','));
+    await shot(page, '05-detail-picks');
+  } finally {
+    await browser?.close();
+    child.kill();
+    spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']);
+    ds.server.close();
+    try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* file lock */ }
+  }
+  console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILED`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

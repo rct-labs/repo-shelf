@@ -610,13 +610,196 @@ public sealed class RepoService
             using var countCmd = _store.Conn.CreateCommand();
             countCmd.CommandText = "SELECT COUNT(*) FROM repos";
             var total = (long)(countCmd.ExecuteScalar() ?? 0L);
+
+            // Categories (tags) with repository counts, largest first.
+            var tagCounts = new JsonArray();
+            using (var tc = _store.Conn.CreateCommand())
+            {
+                tc.CommandText = """
+                    SELECT je.value, COUNT(DISTINCT a.repo_id) AS n
+                    FROM annotations a JOIN repos r ON r.id = a.repo_id, json_each(a.tags) je
+                    WHERE a.tags != '[]'
+                    GROUP BY je.value
+                    ORDER BY n DESC, je.value
+                    """;
+                using var reader = tc.ExecuteReader();
+                while (reader.Read())
+                {
+                    tagCounts.Add(new JsonObject { ["name"] = reader.GetString(0), ["count"] = reader.GetInt64(1) });
+                }
+            }
+            using var untaggedCmd = _store.Conn.CreateCommand();
+            untaggedCmd.CommandText = "SELECT COUNT(*) FROM repos r LEFT JOIN annotations a ON a.repo_id = r.id WHERE json_array_length(COALESCE(a.tags, '[]')) = 0";
+            var untagged = (long)(untaggedCmd.ExecuteScalar() ?? 0L);
             return new JsonObject
             {
                 ["languages"] = new JsonArray(languages.Select(x => JsonValue.Create(x)).ToArray()),
                 ["tags"] = new JsonArray(tags.Select(x => JsonValue.Create(x)).ToArray()),
+                ["tagCounts"] = tagCounts,
+                ["untagged"] = untagged,
                 ["projects"] = new JsonArray(projects.Select(x => JsonValue.Create(x)).ToArray()),
                 ["total"] = total,
             };
         }
+    }
+
+    public const int MaxTagsPerRepo = 50;
+    public const int MaxTagLength = 100;
+    public const int MaxBulkIds = 5000;
+
+    private static List<string> ReadLabelList(JsonNode? node, string field, int max)
+    {
+        if (node is null)
+        {
+            return new();
+        }
+        var arr = node as JsonArray;
+        var valid = arr is not null && arr.Count <= max && arr.All(x =>
+            x is JsonValue jv && jv.TryGetValue<string>(out var s) && s.Length <= MaxTagLength);
+        if (!valid)
+        {
+            throw new ServiceException("invalid_field", 400, $"{field} must be an array of up to {max} strings of at most {MaxTagLength} characters");
+        }
+        return arr!.Select(x => x!.AsValue().GetValue<string>().Trim()).Where(s => s.Length > 0).Distinct().ToList();
+    }
+
+    /// <summary>Reads an integer repository id from a parsed or constructed JSON value.</summary>
+    public static bool TryReadId(JsonNode? node, out long id)
+    {
+        id = 0;
+        if (node is not JsonValue v) return false;
+        if (v.TryGetValue<long>(out id)) return true;
+        if (v.TryGetValue<int>(out var i)) { id = i; return true; }
+        return false;
+    }
+
+    /// <summary>
+    /// Add and/or remove categories (tags) on many repositories in one
+    /// transaction. Other personal fields are untouched.
+    /// </summary>
+    public JsonObject BulkUpdateTags(JsonObject body)
+    {
+        if (body["ids"] is not JsonArray idArr || idArr.Count == 0 || idArr.Count > MaxBulkIds
+            || !idArr.All(x => TryReadId(x, out _)))
+        {
+            throw new ServiceException("invalid_field", 400, $"ids must be a non-empty array of up to {MaxBulkIds} repository ids");
+        }
+        var ids = idArr.Select(x => { TryReadId(x, out var id); return id; }).Distinct().ToList();
+        var add = ReadLabelList(body["add"], "add", MaxTagsPerRepo);
+        var remove = ReadLabelList(body["remove"], "remove", MaxTagsPerRepo);
+        if (add.Count == 0 && remove.Count == 0)
+        {
+            throw new ServiceException("invalid_field", 400, "Supply categories to add or remove");
+        }
+
+        var updated = 0;
+        lock (_store.Sync)
+        {
+            using var tx = _store.Conn.BeginTransaction();
+            foreach (var id in ids)
+            {
+                using (var exists = _store.Conn.CreateCommand())
+                {
+                    exists.Transaction = tx;
+                    exists.CommandText = "SELECT id FROM repos WHERE id = $id";
+                    exists.Parameters.AddWithValue("$id", id);
+                    if (exists.ExecuteScalar() is null)
+                    {
+                        continue; // deleted meanwhile: skip, never fail the batch
+                    }
+                }
+                using (var ensure = _store.Conn.CreateCommand())
+                {
+                    ensure.Transaction = tx;
+                    ensure.CommandText = "INSERT INTO annotations (repo_id, created_at, updated_at) VALUES ($id, $ts, $ts) ON CONFLICT(repo_id) DO NOTHING";
+                    ensure.Parameters.AddWithValue("$id", id);
+                    ensure.Parameters.AddWithValue("$ts", Now());
+                    ensure.ExecuteNonQuery();
+                }
+                List<string> current;
+                using (var sel = _store.Conn.CreateCommand())
+                {
+                    sel.Transaction = tx;
+                    sel.CommandText = "SELECT tags FROM annotations WHERE repo_id = $id";
+                    sel.Parameters.AddWithValue("$id", id);
+                    current = ParseJsonArray(sel.ExecuteScalar() as string);
+                }
+                var next = current.Where(t => !remove.Contains(t)).ToList();
+                foreach (var t in add)
+                {
+                    if (!next.Contains(t)) next.Add(t);
+                }
+                if (next.Count > MaxTagsPerRepo)
+                {
+                    next = next.Take(MaxTagsPerRepo).ToList();
+                }
+                if (next.SequenceEqual(current))
+                {
+                    continue;
+                }
+                using (var upd = _store.Conn.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = "UPDATE annotations SET tags = $v, updated_at = $ts WHERE repo_id = $id";
+                    upd.Parameters.AddWithValue("$v", JsonSerializer.Serialize(next));
+                    upd.Parameters.AddWithValue("$ts", Now());
+                    upd.Parameters.AddWithValue("$id", id);
+                    upd.ExecuteNonQuery();
+                }
+                updated++;
+            }
+            tx.Commit();
+        }
+        return new JsonObject { ["updated"] = updated };
+    }
+
+    /// <summary>
+    /// Rename a category everywhere, or delete it (empty/absent "to"). When
+    /// the target name already exists on a repository the two merge.
+    /// </summary>
+    public JsonObject RenameTag(string? from, string? to)
+    {
+        from = from?.Trim() ?? "";
+        to = to?.Trim() ?? "";
+        if (from.Length == 0 || from.Length > MaxTagLength || to.Length > MaxTagLength)
+        {
+            throw new ServiceException("invalid_field", 400, $"from is required; names are at most {MaxTagLength} characters");
+        }
+        var updated = 0;
+        lock (_store.Sync)
+        {
+            using var tx = _store.Conn.BeginTransaction();
+            var rows = new List<(long Id, List<string> Tags)>();
+            using (var sel = _store.Conn.CreateCommand())
+            {
+                sel.Transaction = tx;
+                sel.CommandText = "SELECT a.repo_id, a.tags FROM annotations a WHERE EXISTS (SELECT 1 FROM json_each(a.tags) je WHERE je.value = $from)";
+                sel.Parameters.AddWithValue("$from", from);
+                using var reader = sel.ExecuteReader();
+                while (reader.Read())
+                {
+                    rows.Add((reader.GetInt64(0), ParseJsonArray(reader.GetString(1))));
+                }
+            }
+            foreach (var (id, tags) in rows)
+            {
+                var next = new List<string>();
+                foreach (var t in tags)
+                {
+                    var v = t == from ? to : t;
+                    if (v.Length > 0 && !next.Contains(v)) next.Add(v);
+                }
+                using var upd = _store.Conn.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = "UPDATE annotations SET tags = $v, updated_at = $ts WHERE repo_id = $id";
+                upd.Parameters.AddWithValue("$v", JsonSerializer.Serialize(next));
+                upd.Parameters.AddWithValue("$ts", Now());
+                upd.Parameters.AddWithValue("$id", id);
+                upd.ExecuteNonQuery();
+                updated++;
+            }
+            tx.Commit();
+        }
+        return new JsonObject { ["updated"] = updated };
     }
 }

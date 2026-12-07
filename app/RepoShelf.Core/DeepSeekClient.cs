@@ -82,6 +82,23 @@ public sealed class DeepSeekClient
     /// </summary>
     public async Task<JsonObject> ChatJsonAsync(string system, string user, CancellationToken cancel = default)
     {
+        var content = await ChatJsonModeTextAsync(system, user, cancel);
+        try
+        {
+            if (JsonNode.Parse(content) is JsonObject result) return result;
+        }
+        catch (JsonException)
+        {
+        }
+        throw new ServiceException("ai_invalid_response", 502, "DeepSeek did not return a valid JSON object", retryable: true);
+    }
+
+    /// <summary>
+    /// JSON-mode chat call returning the raw reply text (markdown fence
+    /// stripped) so callers can repair slightly malformed JSON.
+    /// </summary>
+    public async Task<string> ChatJsonModeTextAsync(string system, string user, CancellationToken cancel = default)
+    {
         var key = _getKey();
         if (string.IsNullOrEmpty(key))
         {
@@ -104,14 +121,7 @@ public sealed class DeepSeekClient
             var lastFence = content.LastIndexOf("```", StringComparison.Ordinal);
             content = firstLine >= 0 && lastFence > firstLine ? content[(firstLine + 1)..lastFence].Trim() : "";
         }
-        try
-        {
-            if (JsonNode.Parse(content) is JsonObject result) return result;
-        }
-        catch (JsonException)
-        {
-        }
-        throw new ServiceException("ai_invalid_response", 502, "DeepSeek did not return a valid JSON object", retryable: true);
+        return content;
     }
 
     private async Task<string?> SendAsync(string key, JsonObject payload, CancellationToken cancel)

@@ -8,6 +8,7 @@
   <title>Repo Shelf</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/projects.css">
+  <link rel="stylesheet" href="/categories.css">
 </head>
 <body>
   <div id="app" class="mode-compact">
@@ -45,6 +46,20 @@
 
     <!-- Active filter chips -->
     <div id="chips" class="chips hidden"></div>
+
+    <!-- Category bar: categories with counts + group actions -->
+    <div id="category-bar" class="category-bar">
+      <div id="category-list" class="category-list" role="tablist"></div>
+      <div class="category-tools">
+        <div class="split-btn">
+          <button id="btn-copy-links" class="btn btn-sm" type="button"></button>
+          <button id="btn-copy-format" class="btn btn-sm" type="button" aria-haspopup="menu">▾</button>
+        </div>
+        <button id="btn-select-mode" class="btn btn-sm" type="button"></button>
+      </div>
+    </div>
+    <div id="copy-format-menu" class="menu-popover hidden" role="menu"></div>
+    <div id="selection-bar" class="selection-bar hidden"></div>
 
     <!-- Filter popover -->
     <div id="filter-popover" class="filter-popover hidden">
@@ -154,6 +169,29 @@
           <p class="hint" data-i18n="autoRefreshHint"></p>
         </dd>
       </dl>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close data-i18n="close"></button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Add selected repositories to a category -->
+  <dialog id="modal-assign" class="modal modal-narrow">
+    <div>
+      <h2 id="assign-title"></h2>
+      <div id="assign-body" class="modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close data-i18n="cancel"></button>
+        <button type="button" id="btn-assign-confirm" class="btn btn-primary"></button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Category manager (rename / delete / AI suggestions) -->
+  <dialog id="modal-categories" class="modal">
+    <div>
+      <h2 id="categories-title"></h2>
+      <div id="categories-body" class="modal-body"></div>
       <div class="modal-actions">
         <button type="button" class="btn" data-close data-i18n="close"></button>
       </div>

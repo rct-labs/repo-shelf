@@ -132,6 +132,9 @@ function buildFilters(filters) {
     clauses.push(`EXISTS (SELECT 1 FROM json_each(COALESCE(a.tags, '[]')) ft WHERE ft.value = @tag)`);
     params.tag = filters.tag;
   }
+  if (filters.untagged) {
+    clauses.push(`json_array_length(COALESCE(a.tags, '[]')) = 0`);
+  }
   if (filters.project) {
     clauses.push(`EXISTS (SELECT 1 FROM json_each(COALESCE(a.projects, '[]')) fp WHERE fp.value = @project)`);
     params.project = filters.project;
@@ -164,13 +167,16 @@ export function searchRepos(db, {
   project = null,
   language = null,
   archived = null,
+  untagged = false,
   limit = 50,
   offset = 0,
+  maxLimit = 200, // the link-export endpoint raises it
+  highlight = true, // link export skips snippets
 } = {}) {
-  limit = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  limit = Math.min(Math.max(Number(limit) || 50, 1), maxLimit);
   offset = Math.max(Number(offset) || 0, 0);
   const tokens = tokenizeQuery(q);
-  const { clauses, params } = buildFilters({ status, tag, project, language, archived });
+  const { clauses, params } = buildFilters({ status, tag, untagged, project, language, archived });
   const whereExtra = clauses.length ? ` AND ${clauses.join(' AND ')}` : '';
 
   let rows;
@@ -202,7 +208,7 @@ export function searchRepos(db, {
   }
 
   const items = rows.map((row) => {
-    const highlights = tokens.length ? highlightRow(row, tokens) : { matchedFields: [], snippet: '', snippetField: null };
+    const highlights = highlight && tokens.length ? highlightRow(row, tokens) : { matchedFields: [], snippet: '', snippetField: null };
     return { row, ...highlights };
   });
   return { total, items, tokens };
