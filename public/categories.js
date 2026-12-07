@@ -186,13 +186,13 @@ export function mountCategories(ctx) {
       list.append(chip(t('catUncategorized'), filterData.untagged, untaggedActive(),
         () => ctx.setCategory({ tag: '', untagged: 'true' }), 'cat-chip-muted'));
     }
-    list.append(chip(`⚙ ${t('catManage')}`, null, false, openManager, 'cat-chip-manage'));
-    list.querySelector('.cat-chip.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    list.append(chip(t('catManage'), null, false, openManager, 'cat-chip-manage'));
 
-    $('#btn-copy-links').textContent = `⧉ ${t('catCopyLinks')}`;
+    $('#btn-copy-links .cat-tool-label').textContent = t('catCopyLinks');
     $('#btn-copy-links').title = t('catCopyLinksTitle');
     $('#btn-copy-format').title = t('catCopyFormat');
-    $('#btn-select-mode').textContent = selecting ? t('catDone') : `☑ ${t('catSelect')}`;
+    $('#btn-copy-format').setAttribute('aria-label', t('catCopyFormat'));
+    $('#btn-select-mode .cat-tool-label').textContent = selecting ? t('catDone') : t('catSelect');
     $('#btn-select-mode').title = t('catSelectTitle');
     $('#btn-select-mode').classList.toggle('active', selecting);
     renderSelectionBar();
@@ -309,7 +309,7 @@ export function mountCategories(ctx) {
     if (n > 0) bar.append(el('button', { type: 'button', class: 'btn btn-link btn-sm', text: t('catSelectNone'), onclick: () => { selected.clear(); syncCheckboxes(); renderSelectionBar(); } }));
     bar.append(el('span', { class: 'sel-spacer' }));
     const disabled = n === 0;
-    bar.append(el('button', { type: 'button', class: 'btn btn-sm', text: `⧉ ${t('catCopyLinks')}`, disabled, onclick: copyCurrent }));
+    bar.append(el('button', { type: 'button', class: 'btn btn-sm', text: t('catCopyLinks'), disabled, onclick: copyCurrent }));
     bar.append(el('button', { type: 'button', class: 'btn btn-sm btn-primary', text: t('catAddTo'), disabled, onclick: () => openAssign([...selected.keys()]) }));
     if (activeTag()) {
       bar.append(el('button', {

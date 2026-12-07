@@ -1,10 +1,13 @@
 /* Category bar, multi-select and category dialogs (Library tab). */
 
+/* Chips wrap onto extra lines (no horizontal scrolling); the tools sit
+   top-right, aligned with the first chip line, at the same 26px height. */
 .category-bar {
+  --cat-h: 26px;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   position: relative;
@@ -13,40 +16,59 @@
   flex: 1;
   min-width: 0;
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  padding-bottom: 2px;
 }
-.category-list::-webkit-scrollbar { height: 5px; }
 .cat-chip {
   flex: none;
+  box-sizing: border-box;
+  height: var(--cat-h);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  background: var(--panel-2);
+  color: var(--ink-dim);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 0 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color .12s, border-color .12s, background-color .12s;
+}
+.cat-chip:hover { color: var(--ink); border-color: var(--accent-line); }
+.cat-chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); font-weight: 600; }
+.cat-chip:focus-visible, .menu-item:focus-visible, .cat-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cat-chip-muted:not(.active) { border-style: dashed; }
+.cat-chip-manage { color: var(--ink-dim); background: transparent; border-style: dashed; }
+.cat-count { font-family: var(--mono); font-size: 11px; opacity: .75; font-variant-numeric: tabular-nums; }
+
+.category-tools { flex: none; display: flex; gap: 6px; align-items: center; }
+.cat-tool {
+  box-sizing: border-box;
+  height: var(--cat-h);
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font: inherit;
   font-size: 12px;
-  line-height: 1.5;
-  background: var(--panel-2);
-  color: var(--ink-dim);
+  line-height: 1;
+  padding: 0 11px;
+  background: transparent;
+  color: var(--ink);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 2px 10px;
+  border-radius: 13px;
   cursor: pointer;
   white-space: nowrap;
 }
-.cat-chip:hover { color: var(--ink); border-color: var(--accent-line); }
-.cat-chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); font-weight: 600; }
-.cat-chip:focus-visible, .menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.cat-chip-muted:not(.active) { border-style: dashed; }
-.cat-chip-manage { color: var(--ink-dim); background: transparent; border-style: dashed; }
-.cat-count { font-family: var(--mono); font-size: 11px; opacity: .8; font-variant-numeric: tabular-nums; }
-
-.category-tools { flex: none; display: flex; gap: 6px; align-items: center; }
+.cat-tool:hover { color: var(--accent); border-color: var(--accent-line); }
+.cat-tool svg { flex: none; }
 .split-btn { display: inline-flex; }
-.split-btn .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.split-btn .btn:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: 6px; padding-right: 6px; }
-#btn-select-mode.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); }
+.split-btn .cat-tool:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 9px; }
+.split-btn .cat-tool:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding: 0 8px 0 6px; color: var(--ink-dim); }
+#btn-select-mode.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); font-weight: 600; }
 
 .menu-popover {
   position: absolute;
@@ -151,3 +173,5 @@
 #app.selecting .result-item { user-select: none; }
 .result-check { pointer-events: none; }
 .cat-ai > .btn { align-self: flex-start; margin-top: 6px; }
+.selection-bar .btn { height: 26px; display: inline-flex; align-items: center; padding: 0 12px; font-size: 12px; line-height: 1; border-radius: 13px; }
+.selection-bar .btn-link { padding: 0 6px; }
