@@ -13,7 +13,7 @@
     "test:e2e": "node tests/e2e/smoke.mjs",
     "test:e2e:desktop": "set REPO_SHELF_SERVER_BIN=%CD%\\app\\RepoShelf\\bin\\Release\\net10.0-windows\\win-x64\\publish\\RepoShelf.exe&& node tests/e2e/smoke.mjs",
     "test:e2e:discover": "node tests/e2e/discover.mjs",
-    "perf":"node tests/perf/run-perf.js"
+    "perf": "node tests/perf/run-perf.js"
   },
   "dependencies": {
     "better-sqlite3": "^12.2.0",
@@ -24,9 +24,5 @@
     "playwright": "^1.63.0",
     "playwright-core": "^1.49.0"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "better-sqlite3"
-    ]
-  }
+  "packageManager": "pnpm@12.6.0"
 }

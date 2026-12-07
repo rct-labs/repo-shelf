@@ -16,7 +16,9 @@ public sealed class AutoRefresh : IAsyncDisposable
         _busy = busy ?? (() => false);
     }
 
-    public void Start() => _loop ??= LoopAsync();
+    // This is a background job: never capture the WPF startup context.
+    // Desktop shutdown synchronously joins the loop after cancellation.
+    public void Start() => _loop ??= Task.Run(LoopAsync);
 
     private async Task LoopAsync()
     {
@@ -85,7 +87,7 @@ public sealed class AutoRefresh : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _stop.Cancel();
-        if (_loop is not null) await _loop;
+        if (_loop is not null) await _loop.ConfigureAwait(false);
         _stop.Dispose();
     }
 }

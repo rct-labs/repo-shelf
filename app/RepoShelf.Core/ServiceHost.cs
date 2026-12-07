@@ -6,7 +6,7 @@ namespace RepoShelf.Core;
 /// Service bootstrap shared by the CLI entry and the desktop shell.
 /// Owns the store, clients, jobs and the Kestrel host.
 /// </summary>
-public sealed class ServiceHost : IDisposable
+public sealed class ServiceHost : IDisposable, IAsyncDisposable
 {
     public AppConfig Config { get; }
     public Store Store { get; }
@@ -94,15 +94,24 @@ public sealed class ServiceHost : IDisposable
     {
         if (_app is not null)
         {
-            await _app.StopAsync();
-            await _app.DisposeAsync();
+            // Dispose can run on the WPF thread. Its synchronous wait must
+            // not require a continuation on that same dispatcher.
+            await _app.StopAsync().ConfigureAwait(false);
+            await _app.DisposeAsync().ConfigureAwait(false);
             _app = null;
         }
     }
 
     public void Dispose()
     {
-        StopAsync().GetAwaiter().GetResult();
+        // Legacy synchronous callers (including OnExit) must not run host
+        // shutdown under a UI synchronization context.
+        Task.Run(async () => await DisposeAsync()).GetAwaiter().GetResult();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync().ConfigureAwait(false);
         object[] features;
         lock (_featureSync)
         {
@@ -114,7 +123,7 @@ public sealed class ServiceHost : IDisposable
         // Stop timers/runners before their database is closed.
         foreach (var feature in features)
         {
-            if (feature is IAsyncDisposable asyncDisposable) asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            if (feature is IAsyncDisposable asyncDisposable) await asyncDisposable.DisposeAsync().ConfigureAwait(false);
             else if (feature is IDisposable disposable) disposable.Dispose();
         }
         Store.Dispose();

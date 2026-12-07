@@ -143,7 +143,7 @@ public partial class App : Application
 
     private void ShowMainWindow()
     {
-        if (_service is null)
+        if (_quitting || _service is null)
         {
             return;
         }
@@ -160,8 +160,9 @@ public partial class App : Application
         _window.Activate();
     }
 
-    private void Quit()
+    private async void Quit()
     {
+        if (_quitting) return;
         _quitting = true;
         if (_window is not null)
         {
@@ -170,14 +171,24 @@ public partial class App : Application
         }
         _tray?.Dispose();
         _hotKeys?.Dispose();
-        if (_ownsService)
+        try
         {
-            _service?.Dispose();
+            if (_ownsService && _service is not null)
+            {
+                await _service.DisposeAsync();
+            }
         }
-        _showEvent?.Dispose();
-        _mutex?.ReleaseMutex();
-        _mutex?.Dispose();
-        Shutdown();
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Repo Shelf shutdown failed: {ex}");
+        }
+        finally
+        {
+            _showEvent?.Dispose();
+            _mutex?.ReleaseMutex();
+            _mutex?.Dispose();
+            Shutdown();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
