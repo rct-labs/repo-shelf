@@ -12,7 +12,10 @@ const TOKEN = document.querySelector('meta[name="repo-shelf-token"]')?.content |
 const THEME_KEY = 'repo-shelf-theme';
 const SORT_KEY = 'repo-shelf-sort';
 const SIDEBAR_KEY = 'repo-shelf-sidebar';
+const RECENT_KEY = 'repo-shelf-recent';
 const SORT_OPTIONS = ['saved', 'stars', 'pushed', 'name'];
+const MAX_RECENT = 5;
+const OMNI_LIMIT = 10;
 
 // Function declaration: hoisted, safe to call during module init.
 function hostNotify(msg) {
@@ -111,6 +114,11 @@ function applyStaticI18n() {
   if (sidebarBtn) {
     sidebarBtn.title = t('sidebarToggle');
     sidebarBtn.setAttribute('aria-label', t('sidebarToggle'));
+  }
+  const expandBtn = $('#btn-bar-expand');
+  if (expandBtn) {
+    expandBtn.title = t('barExpand');
+    expandBtn.setAttribute('aria-label', t('barExpand'));
   }
 }
 
@@ -239,6 +247,7 @@ let projects = null;
 
 function switchTab(tab) {
   if (!state.discover) tab = 'library';
+  if ($('#app').classList.contains('mode-bar')) exitBarMode({ focusOmni: false });
   const previous = state.tab;
   state.tab = tab;
   const app = $('#app');
@@ -490,6 +499,374 @@ function toggleOmniClear() {
   $('#btn-omni-clear')?.classList.toggle('hidden', !$('#omnibox').value);
 }
 
+// ---------------------------------------------------------------------------
+// Recent repos + Omnibox Quick-Switcher dropdown
+// ---------------------------------------------------------------------------
+
+function loadRecent() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(raw) ? raw.slice(0, MAX_RECENT) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecent() {
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(omni.recent)); } catch { /* ignore */ }
+}
+
+function recordRecent(repo) {
+  if (!repo || repo.id == null) return;
+  const entry = {
+    id: repo.id,
+    owner: repo.owner,
+    name: repo.name,
+    fullName: repo.fullName,
+    stars: repo.stars ?? null,
+    description: repo.description || '',
+    annotation: {
+      status: repo.annotation?.status || 'inbox',
+      tags: Array.isArray(repo.annotation?.tags) ? repo.annotation.tags.slice(0, 3) : [],
+      reason: repo.annotation?.reason || '',
+    },
+  };
+  omni.recent = [entry, ...omni.recent.filter((r) => r.id !== repo.id)].slice(0, MAX_RECENT);
+  saveRecent();
+}
+
+function removeRecent(id) {
+  const next = omni.recent.filter((r) => r.id !== id);
+  if (next.length !== omni.recent.length) {
+    omni.recent = next;
+    saveRecent();
+  }
+}
+
+const omni = {
+  open: false,
+  mode: 'recent', // 'recent' | 'search' | 'url'
+  scope: 'all',   // 'all' | 'category'
+  query: '',
+  items: [],
+  total: 0,
+  activeIndex: -1,
+  seq: 0,
+  recent: loadRecent(),
+};
+
+function hasCategoryFilter() {
+  return Boolean(state.filters.tag || state.filters.untagged);
+}
+
+function activeCategoryLabel() {
+  return state.filters.untagged ? t('catUncategorized') : state.filters.tag;
+}
+
+function openOmniDropdown() {
+  const dd = $('#omni-dropdown');
+  if (!dd || $('#app').classList.contains('mode-bar')) return;
+  omni.open = true;
+  dd.classList.remove('hidden');
+}
+
+function closeOmniDropdown() {
+  const dd = $('#omni-dropdown');
+  omni.open = false;
+  omni.activeIndex = -1;
+  dd?.classList.add('hidden');
+}
+
+function setOmniActive(index) {
+  if (!omni.items.length) {
+    omni.activeIndex = -1;
+    return;
+  }
+  const len = omni.items.length;
+  omni.activeIndex = ((index % len) + len) % len;
+  const rows = $('#omni-dropdown')?.querySelectorAll('.omni-item') || [];
+  rows.forEach((row, idx) => {
+    const on = idx === omni.activeIndex;
+    row.classList.toggle('active', on);
+    row.setAttribute('aria-selected', String(on));
+    if (on) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function renderOmniItemRow(item, idx) {
+  const { repo, snippet } = item;
+  const row = document.createElement('div');
+  row.className = 'omni-item' + (idx === omni.activeIndex ? ' active' : '');
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', String(idx === omni.activeIndex));
+  row.dataset.id = String(repo.id);
+
+  const head = document.createElement('div');
+  head.className = 'omni-item-head';
+
+  const name = document.createElement('div');
+  name.className = 'omni-item-name';
+  name.append(statusDot(repo.annotation?.status || 'inbox'));
+  const owner = document.createElement('span');
+  owner.className = 'owner';
+  owner.textContent = `${repo.owner}/`;
+  name.append(owner, document.createTextNode(repo.name));
+  head.append(name);
+
+  const right = document.createElement('div');
+  right.className = 'omni-item-right';
+  const tags = repo.annotation?.tags || [];
+  if (tags.length) {
+    const cbox = document.createElement('span');
+    cbox.className = 'omni-item-cats';
+    for (const tag of tags.slice(0, 2)) {
+      const c = document.createElement('span');
+      c.className = 'result-cat';
+      c.dataset.hue = String(categoryHue(tag));
+      c.textContent = tag;
+      cbox.append(c);
+    }
+    right.append(cbox);
+  }
+  if (repo.stars != null) {
+    const stars = document.createElement('span');
+    stars.className = 'result-stars';
+    stars.textContent = `★ ${repo.stars}`;
+    right.append(stars);
+  }
+  head.append(right);
+  row.append(head);
+
+  if (snippet) {
+    const sn = document.createElement('div');
+    sn.className = 'omni-item-snippet';
+    sn.innerHTML = snippet; // server-escaped, contains only <mark> markup
+    row.append(sn);
+  } else {
+    const summary = (repo.annotation?.reason || repo.description || '').trim();
+    if (summary) {
+      const desc = document.createElement('div');
+      desc.className = 'omni-item-desc';
+      desc.textContent = summary;
+      row.append(desc);
+    }
+  }
+
+  row.addEventListener('mouseenter', () => setOmniActive(idx));
+  row.addEventListener('click', () => openRepoFromOmni(repo.id));
+  return row;
+}
+
+function renderOmniDropdown() {
+  const dd = $('#omni-dropdown');
+  if (!dd) return;
+  dd.innerHTML = '';
+
+  if (omni.mode === 'url') {
+    const d = state.detected;
+    if (!d?.valid) {
+      closeOmniDropdown();
+      return;
+    }
+    const card = document.createElement('div');
+    card.className = 'omni-dd-url';
+    const info = document.createElement('div');
+    info.className = 'omni-dd-url-info';
+    info.append(t('repoDetected') + ' ');
+    const code = document.createElement('span');
+    code.className = 'mono';
+    code.textContent = d.fullName;
+    info.append(code);
+    if (d.found) {
+      info.append(badgeEl(t('alreadySaved'), 'ok'));
+    } else {
+      const cat = cats?.activeCategory();
+      if (cat) info.append(badgeEl(t('catSaveInto', { name: cat }), 'ok'));
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-primary btn-sm';
+    btn.textContent = d.found ? t('openIt') : t('saveIt');
+    btn.addEventListener('click', () => {
+      closeOmniDropdown();
+      if (d.found) {
+        $('#omnibox').value = '';
+        state.detected = null;
+        renderSaveBanner();
+        toggleOmniClear();
+        state.q = '';
+        if (state.tab === 'library') runSearch();
+        openRepoFromOmni(d.repo.id);
+      } else {
+        saveDetected();
+      }
+    });
+    card.append(info, btn);
+    dd.append(card);
+    return;
+  }
+
+  if (omni.mode === 'recent') {
+    const head = document.createElement('div');
+    head.className = 'omni-dd-head';
+    const title = document.createElement('span');
+    title.className = 'omni-dd-title';
+    title.textContent = t('omniRecent');
+    head.append(title);
+    dd.append(head);
+
+    const list = document.createElement('div');
+    list.className = 'omni-dd-list';
+    omni.items.forEach((item, idx) => list.append(renderOmniItemRow(item, idx)));
+    dd.append(list);
+    return;
+  }
+
+  // Search mode
+  const head = document.createElement('div');
+  head.className = 'omni-dd-head';
+  const countSpan = document.createElement('span');
+  countSpan.textContent = t('resultsCount', { count: omni.total });
+  head.append(countSpan);
+
+  if (hasCategoryFilter()) {
+    const tabs = document.createElement('div');
+    tabs.className = 'omni-scope-tabs';
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'omni-scope-btn' + (omni.scope === 'all' ? ' active' : '');
+    allBtn.textContent = t('omniScopeAll');
+    allBtn.addEventListener('click', () => {
+      omni.scope = 'all';
+      queryOmniDropdown($('#omnibox').value.trim());
+    });
+    const catBtn = document.createElement('button');
+    catBtn.type = 'button';
+    catBtn.className = 'omni-scope-btn' + (omni.scope === 'category' ? ' active' : '');
+    catBtn.textContent = t('omniScopeCurrent', { name: activeCategoryLabel() });
+    catBtn.addEventListener('click', () => {
+      omni.scope = 'category';
+      queryOmniDropdown($('#omnibox').value.trim());
+    });
+    tabs.append(allBtn, catBtn);
+    head.append(tabs);
+  }
+  dd.append(head);
+
+  if (omni.items.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'omni-dd-empty';
+    const msg = document.createElement('div');
+    msg.textContent = t('omniEmpty');
+    empty.append(msg);
+    if (omni.scope === 'category' && hasCategoryFilter()) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm btn-primary';
+      btn.textContent = t('searchAllRepos');
+      btn.addEventListener('click', () => {
+        omni.scope = 'all';
+        queryOmniDropdown($('#omnibox').value.trim());
+      });
+      empty.append(btn);
+    }
+    dd.append(empty);
+    return;
+  }
+
+  const list = document.createElement('div');
+  list.className = 'omni-dd-list';
+  omni.items.forEach((item, idx) => list.append(renderOmniItemRow(item, idx)));
+  dd.append(list);
+
+  const foot = document.createElement('div');
+  foot.className = 'omni-dd-foot';
+  const hint = document.createElement('span');
+  hint.textContent = t('omniHint');
+  const viewAllBtn = document.createElement('button');
+  viewAllBtn.type = 'button';
+  viewAllBtn.className = 'btn btn-link omni-dd-view-all';
+  viewAllBtn.textContent = t('omniViewAll', { count: omni.total });
+  viewAllBtn.addEventListener('click', viewAllInList);
+  foot.append(hint, viewAllBtn);
+  dd.append(foot);
+}
+
+async function queryOmniDropdown(text) {
+  const seq = ++omni.seq;
+  const params = new URLSearchParams();
+  params.set('q', text);
+  if (omni.scope === 'category' && hasCategoryFilter()) {
+    if (state.filters.tag) params.set('tag', state.filters.tag);
+    if (state.filters.untagged) params.set('untagged', state.filters.untagged);
+  }
+  if (state.sort && state.sort !== 'saved') params.set('sort', state.sort);
+  params.set('limit', String(OMNI_LIMIT));
+  params.set('offset', '0');
+  try {
+    const data = await api(`/api/repos?${params}`);
+    if (seq !== omni.seq) return;
+    if ($('#omnibox').value.trim() !== text) return;
+    omni.mode = 'search';
+    omni.query = text;
+    omni.items = data.items || [];
+    omni.total = data.total ?? omni.items.length;
+    omni.activeIndex = omni.items.length ? 0 : -1;
+    renderOmniDropdown();
+    openOmniDropdown();
+  } catch { /* ignore transient search errors in dropdown */ }
+}
+
+function showRecentDropdown() {
+  if (!omni.recent.length) {
+    closeOmniDropdown();
+    return;
+  }
+  omni.mode = 'recent';
+  omni.query = '';
+  omni.items = omni.recent.map((repo) => ({ repo, snippet: '' }));
+  omni.total = omni.items.length;
+  omni.activeIndex = -1;
+  renderOmniDropdown();
+  openOmniDropdown();
+}
+
+async function openRepoFromOmni(id) {
+  closeOmniDropdown();
+  if (state.tab !== 'library') switchTab('library');
+  $('#omnibox')?.blur();
+  await selectRepo(id);
+  document.querySelector(`#results-list .result-item[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+function viewAllInList() {
+  const text = $('#omnibox').value.trim();
+  closeOmniDropdown();
+  if (state.tab !== 'library') switchTab('library');
+  if (omni.scope === 'all' && hasCategoryFilter()) {
+    state.filters.tag = '';
+    state.filters.untagged = '';
+    $('#filter-tag').value = '';
+    renderChips();
+    cats?.renderBar();
+  }
+  state.q = text;
+  if (window.innerWidth < 720 && $('#app').classList.contains('mode-expanded')) collapseApp();
+  $('#omnibox')?.blur();
+  runSearch();
+}
+
+function clearOmnibox() {
+  clearTimeout(searchDebounce);
+  $('#omnibox').value = '';
+  state.q = '';
+  state.detected = null;
+  renderSaveBanner();
+  toggleOmniClear();
+  closeOmniDropdown();
+  if (state.tab === 'library') runSearch();
+}
+
 function buildListParams(overrides = null) {
   const params = new URLSearchParams();
   if (state.q) params.set('q', state.q);
@@ -523,12 +900,24 @@ let searchDebounce = null;
 let lookupSeq = 0;
 
 function onOmniboxInput() {
+  if ($('#app').classList.contains('mode-bar')) exitBarMode({ focusOmni: false });
   toggleOmniClear();
+  if ($('#omnibox').value.trim() && omni.mode === 'recent') {
+    omni.items = [];
+    closeOmniDropdown();
+  }
   clearTimeout(searchDebounce);
   searchDebounce = setTimeout(async () => {
     const text = $('#omnibox').value.trim();
-    // Typing searches the library, whichever tab was showing.
-    if (state.tab !== 'library') switchTab('library');
+    if (!text) {
+      state.detected = null;
+      state.q = '';
+      renderSaveBanner();
+      if (state.tab === 'library') runSearch();
+      if (document.activeElement === $('#omnibox')) showRecentDropdown();
+      else closeOmniDropdown();
+      return;
+    }
     const looksLikeUrl = /github\.com|^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(text);
     if (looksLikeUrl) {
       const seq = ++lookupSeq;
@@ -539,7 +928,13 @@ function onOmniboxInput() {
           state.detected = data;
           state.q = '';
           renderSaveBanner();
-          renderResults();
+          omni.mode = 'url';
+          omni.items = [];
+          omni.total = 0;
+          omni.activeIndex = -1;
+          renderOmniDropdown();
+          openOmniDropdown();
+          if (state.tab === 'library') renderResults();
           return;
         }
       } catch { /* fall through to search */ }
@@ -547,8 +942,10 @@ function onOmniboxInput() {
     state.detected = null;
     renderSaveBanner();
     state.q = text;
-    runSearch();
-  }, 200);
+    if (!hasCategoryFilter()) omni.scope = 'all';
+    queryOmniDropdown(text);
+    if (state.tab === 'library') runSearch();
+  }, 150);
 }
 
 function renderSaveBanner() {
@@ -616,6 +1013,8 @@ async function saveDetected() {
     state.detected = null;
     renderSaveBanner();
     toggleOmniClear();
+    closeOmniDropdown();
+    if (state.tab !== 'library') switchTab('library');
     await loadFilters();
     await runSearch();
     selectRepo(repoId);
@@ -720,6 +1119,7 @@ async function loadFilters() {
 
 // Category bar: switch the active category (named tag or uncategorized).
 function setCategory({ tag = '', untagged = '' }) {
+  $('#app').classList.remove('sidebar-drawer-open');
   if (state.tab !== 'library') switchTab('library');
   state.filters.tag = tag;
   state.filters.untagged = untagged;
@@ -730,6 +1130,7 @@ function setCategory({ tag = '', untagged = '' }) {
 }
 
 function setStatus(status = '') {
+  $('#app').classList.remove('sidebar-drawer-open');
   if (state.tab !== 'library') switchTab('library');
   state.filters.status = status;
   $('#filter-status').value = status;
@@ -790,16 +1191,61 @@ function renderMarkdownInto(container, markdown, repo = null) {
   container.replaceChildren(fragment);
 }
 
+function navigateAdjacentRepo(delta) {
+  if (!state.items.length || state.selectedId == null) return;
+  const idx = state.items.findIndex((i) => i.repo.id === state.selectedId);
+  if (idx < 0) return;
+  const target = state.items[idx + delta];
+  if (!target) return;
+  selectRepo(target.repo.id);
+  document.querySelector(`#results-list .result-item[data-id="${target.repo.id}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
 function renderDetail(repo) {
   const pane = $('#detail-content');
   pane.innerHTML = '';
 
+  const nav = document.createElement('div');
+  nav.className = 'detail-nav';
   const back = document.createElement('button');
   back.className = 'detail-back';
   back.type = 'button';
   back.textContent = t('backToList');
   back.addEventListener('click', collapseApp);
-  pane.append(back);
+  nav.append(back);
+
+  const idx = state.items.findIndex((i) => i.repo.id === repo.id);
+  const arrows = document.createElement('div');
+  arrows.className = 'detail-nav-arrows';
+  if (idx >= 0 && state.items.length > 1) {
+    const pos = document.createElement('span');
+    pos.className = 'detail-nav-pos';
+    pos.textContent = `${idx + 1}/${state.items.length}`;
+    arrows.append(pos);
+  }
+  const prevBtn = document.createElement('button');
+  prevBtn.id = 'btn-detail-prev';
+  prevBtn.type = 'button';
+  prevBtn.className = 'icon-btn icon-btn-sm';
+  prevBtn.title = t('detailPrev');
+  prevBtn.setAttribute('aria-label', t('detailPrev'));
+  prevBtn.disabled = idx <= 0;
+  prevBtn.append(svgEl('0 0 16 16', 14, 'M10.22 3.22a.75.75 0 0 1 1.06 1.06L7.56 8l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25Z'));
+  prevBtn.addEventListener('click', () => navigateAdjacentRepo(-1));
+
+  const nextBtn = document.createElement('button');
+  nextBtn.id = 'btn-detail-next';
+  nextBtn.type = 'button';
+  nextBtn.className = 'icon-btn icon-btn-sm';
+  nextBtn.title = t('detailNext');
+  nextBtn.setAttribute('aria-label', t('detailNext'));
+  nextBtn.disabled = idx < 0 || idx >= state.items.length - 1;
+  nextBtn.append(svgEl('0 0 16 16', 14, 'M5.78 3.22a.75.75 0 0 0-1.06 1.06L8.44 8l-3.72 3.72a.75.75 0 1 0 1.06 1.06l4.25-4.25a.75.75 0 0 0 0-1.06L5.78 3.22Z'));
+  nextBtn.addEventListener('click', () => navigateAdjacentRepo(1));
+
+  arrows.append(prevBtn, nextBtn);
+  nav.append(arrows);
+  pane.append(nav);
 
   const head = document.createElement('div');
   head.className = 'detail-head';
@@ -1105,6 +1551,7 @@ async function selectRepo(id) {
   try {
     const { repo } = await api(`/api/repos/${id}`);
     state.selectedRepo = repo;
+    recordRecent(repo);
     renderDetail(repo);
   } catch (err) {
     toast(err.message);
@@ -1143,6 +1590,7 @@ async function refreshRepo(id) {
     const summary = state.selectedRepo?.generated?.summary;
     if (summary) repo.generated = { summary };
     state.selectedRepo = repo;
+    recordRecent(repo);
     renderDetail(repo);
     runSearch();
   } catch (err) {
@@ -1155,6 +1603,7 @@ async function removeRepo(id) {
   if (!ok) return;
   try {
     await api(`/api/repos/${id}`, { method: 'DELETE' });
+    removeRecent(id);
     toast(t('toastDeleted'));
     collapseApp();
     await loadFilters();
@@ -1216,6 +1665,7 @@ async function pollJob(id) {
 function bindImportModal() {
   const dialog = $('#modal-import');
   $('#btn-import').addEventListener('click', () => {
+    if ($('#app').classList.contains('mode-bar')) exitBarMode({ focusOmni: false });
     $('#import-progress').classList.add('hidden');
     $('#btn-import-start').classList.remove('hidden');
     $('#btn-import-cancel').classList.add('hidden');
@@ -1270,6 +1720,7 @@ function bindImportModal() {
 function bindSettingsModal() {
   const dialog = $('#modal-settings');
   $('#btn-settings').addEventListener('click', async () => {
+    if ($('#app').classList.contains('mode-bar')) exitBarMode({ focusOmni: false });
     try {
       const data = await api('/api/settings');
       $('#settings-version').textContent = data.version;
@@ -1385,6 +1836,31 @@ function bindModals() {
   });
 }
 
+function enterBarMode({ notifyHost = true } = {}) {
+  const app = $('#app');
+  closeOmniDropdown();
+  $('#filter-popover')?.classList.add('hidden');
+  cats?.closeMenus();
+  app.classList.remove('sidebar-drawer-open');
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  app.classList.add('mode-bar');
+  if (notifyHost) hostNotify({ type: 'bar', active: true });
+}
+
+function exitBarMode({ notifyHost = true, focusOmni = false } = {}) {
+  const app = $('#app');
+  const wasBar = app.classList.contains('mode-bar');
+  app.classList.remove('mode-bar');
+  if (notifyHost && wasBar) hostNotify({ type: 'bar', active: false });
+  if (focusOmni) {
+    requestAnimationFrame(() => {
+      const omniInput = $('#omnibox');
+      omniInput?.focus();
+      omniInput?.select();
+    });
+  }
+}
+
 function isTyping(target) {
   return target instanceof HTMLElement
     && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
@@ -1399,11 +1875,42 @@ function init() {
   if (sidebarToggle) {
     sidebarToggle.setAttribute('aria-expanded', String(!sidebarCollapsed));
     sidebarToggle.addEventListener('click', () => {
-      const collapsed = app.classList.toggle('sidebar-collapsed');
-      localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'open');
-      sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+      if (window.innerWidth < 920) {
+        const open = app.classList.toggle('sidebar-drawer-open');
+        sidebarToggle.setAttribute('aria-expanded', String(open));
+      } else {
+        const collapsed = app.classList.toggle('sidebar-collapsed');
+        localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'open');
+        sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+      }
     });
   }
+
+  $('#btn-bar-expand')?.addEventListener('click', () => exitBarMode({ focusOmni: false }));
+
+  document.addEventListener('click', (e) => {
+    if (app.classList.contains('sidebar-drawer-open')
+      && !e.target.closest('#sidebar') && !e.target.closest('#btn-sidebar-toggle')) {
+      app.classList.remove('sidebar-drawer-open');
+    }
+    if (omni.open && !e.target.closest('.omni-wrap')) {
+      closeOmniDropdown();
+    }
+  });
+
+  window.chrome?.webview?.addEventListener('message', (e) => {
+    const msg = e.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'bar') {
+      if (msg.active) enterBarMode({ notifyHost: false });
+      else exitBarMode({ notifyHost: false, focusOmni: Boolean(msg.focusOmni) });
+    } else if (msg.type === 'focus-omni') {
+      exitBarMode({ notifyHost: false, focusOmni: false });
+      const omniInput = $('#omnibox');
+      omniInput?.focus();
+      omniInput?.select();
+    }
+  });
 
   setLanguage(detectLanguage());
   applyI18n();
@@ -1413,6 +1920,7 @@ function init() {
     renderChips();
     cats?.renderBar();
     renderResults();
+    if (omni.open) renderOmniDropdown();
     if (state.selectedRepo) renderDetail(state.selectedRepo);
     feed?.rerender();
     projects?.rerender();
@@ -1422,21 +1930,88 @@ function init() {
     localStorage.setItem(SORT_KEY, state.sort);
     runSearch();
   });
-  $('#omnibox').addEventListener('input', onOmniboxInput);
-  $('#btn-omni-clear')?.addEventListener('click', () => {
-    clearTimeout(searchDebounce);
-    $('#omnibox').value = '';
-    state.q = '';
-    state.detected = null;
-    renderSaveBanner();
-    toggleOmniClear();
-    runSearch();
-    $('#omnibox').focus();
+  const omniInput = $('#omnibox');
+  omniInput.addEventListener('input', onOmniboxInput);
+  omniInput.addEventListener('focus', () => {
+    if (app.classList.contains('mode-bar')) exitBarMode({ focusOmni: false });
+    if (omniInput.value.trim()) {
+      if (state.detected?.valid) {
+        omni.mode = 'url';
+        renderOmniDropdown();
+        openOmniDropdown();
+      } else {
+        queryOmniDropdown(omniInput.value.trim());
+      }
+    } else {
+      showRecentDropdown();
+    }
   });
-  $('#omnibox').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && state.detected?.valid) {
+  omniInput.addEventListener('click', () => {
+    if (app.classList.contains('mode-bar')) exitBarMode({ focusOmni: false });
+    if (!omni.open) {
+      if (omniInput.value.trim()) queryOmniDropdown(omniInput.value.trim());
+      else showRecentDropdown();
+    }
+  });
+  $('#omni-dropdown')?.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+  });
+  $('#btn-omni-clear')?.addEventListener('click', () => {
+    clearOmnibox();
+    omniInput.focus();
+    showRecentDropdown();
+  });
+  omniInput.addEventListener('keydown', async (e) => {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
-      $('#btn-banner-action').click();
+      if (!omni.open) {
+        if (omniInput.value.trim()) queryOmniDropdown(omniInput.value.trim());
+        else showRecentDropdown();
+      } else {
+        setOmniActive(omni.activeIndex + 1);
+      }
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      if (omni.open && omni.items.length) {
+        e.preventDefault();
+        setOmniActive(omni.activeIndex <= 0 ? omni.items.length - 1 : omni.activeIndex - 1);
+      }
+      return;
+    }
+    if (e.key === 'Enter') {
+      if (state.detected?.valid) {
+        e.preventDefault();
+        closeOmniDropdown();
+        $('#btn-banner-action').click();
+        return;
+      }
+      if (e.shiftKey) {
+        e.preventDefault();
+        viewAllInList();
+        return;
+      }
+      const text = omniInput.value.trim();
+      if (text && (omni.mode !== 'search' || omni.query !== text)) {
+        e.preventDefault();
+        clearTimeout(searchDebounce);
+        state.q = text;
+        if (!hasCategoryFilter()) omni.scope = 'all';
+        await queryOmniDropdown(text);
+        if (state.tab === 'library') runSearch();
+        if (omni.items.length > 0) openRepoFromOmni(omni.items[0].repo.id);
+        return;
+      }
+      if (omni.open && omni.items.length > 0) {
+        e.preventDefault();
+        const idx = omni.activeIndex >= 0 ? omni.activeIndex : 0;
+        openRepoFromOmni(omni.items[idx].repo.id);
+        return;
+      }
+      return;
+    }
+    if (e.key === 'Tab') {
+      closeOmniDropdown();
     }
   });
   document.addEventListener('keydown', (e) => {
@@ -1447,38 +2022,73 @@ function init() {
         $('#filter-popover').classList.add('hidden');
         return;
       }
+      if (app.classList.contains('sidebar-drawer-open')) {
+        app.classList.remove('sidebar-drawer-open');
+        return;
+      }
+      if (omni.open) {
+        closeOmniDropdown();
+        if (document.activeElement === omniInput && !omniInput.value) omniInput.blur();
+        return;
+      }
+      if (isTyping(e.target) && e.target !== omniInput) {
+        e.target.blur();
+        return;
+      }
       if (cats?.selecting && state.tab === 'library') {
         cats.exitSelecting();
         return;
       }
-      if ($('#omnibox').value) {
-        clearTimeout(searchDebounce);
-        $('#omnibox').value = '';
-        state.q = '';
-        state.detected = null;
-        renderSaveBanner();
-        toggleOmniClear();
-        runSearch();
+      if (omniInput.value) {
+        clearOmnibox();
         return;
       }
-      if (window.innerWidth < 920 && app.classList.contains('mode-expanded')) {
+      if (document.activeElement === omniInput) {
+        omniInput.blur();
+        return;
+      }
+      if (window.innerWidth < 720 && state.tab === 'library' && app.classList.contains('mode-expanded')) {
         collapseApp();
+        return;
+      }
+      if (!app.classList.contains('mode-bar')) {
+        enterBarMode();
         return;
       }
       hostNotify({ type: 'hide' });
       return;
     }
 
-    if (state.tab !== 'library' || document.querySelector('dialog[open]')) return;
+    if (document.querySelector('dialog[open]')) return;
 
     const modOnly = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
     if ((e.key === '/' && !isTyping(e.target) && !e.ctrlKey && !e.altKey && !e.metaKey)
       || (modOnly && e.key.toLowerCase() === 'k')) {
       e.preventDefault();
-      const omni = $('#omnibox');
-      omni.focus();
-      omni.select();
+      if (app.classList.contains('mode-bar')) exitBarMode({ focusOmni: false });
+      omniInput.focus();
+      omniInput.select();
       return;
+    }
+
+    if (app.classList.contains('mode-bar') && !isTyping(e.target) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        exitBarMode({ focusOmni: true });
+        return;
+      }
+      if (e.key.length === 1) {
+        exitBarMode({ focusOmni: false });
+        omniInput.focus();
+        return;
+      }
+    }
+
+    if (state.tab !== 'library') return;
+
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && state.selectedId != null) {
+      if (e.key === 'ArrowUp') { e.preventDefault(); navigateAdjacentRepo(-1); return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); navigateAdjacentRepo(1); return; }
     }
 
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {

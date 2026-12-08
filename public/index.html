@@ -28,9 +28,15 @@
         <input id="omnibox" class="omnibox" type="text" autocomplete="off" spellcheck="false">
         <button id="btn-omni-clear" class="omni-clear hidden" type="button" aria-label="Clear">×</button>
         <kbd class="omni-kbd">/</kbd>
+        <div id="omni-dropdown" class="omni-dropdown hidden" role="listbox" aria-label="Quick search"></div>
       </div>
 
       <div class="topbar-actions">
+        <button id="btn-bar-expand" class="icon-btn bar-only" type="button" title="Expand window" aria-label="Expand window">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path fill="currentColor" d="M3.22 5.97a.75.75 0 0 1 1.06 0L8 9.69l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L3.22 7.03a.75.75 0 0 1 0-1.06Z"/>
+          </svg>
+        </button>
         <button id="btn-filter" class="icon-btn" type="button" title="Filters" aria-label="Filters">
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
             <path fill="currentColor" d="M1.75 2.5A.75.75 0 0 1 2.5 1.75h11a.75.75 0 0 1 .56 1.25L10 7.56v4.69a.75.75 0 0 1-.33.62l-2.5 1.67A.75.75 0 0 1 6 13.92V7.56L1.94 3a.75.75 0 0 1-.19-.5Zm2.42.75L7.3 6.76a.75.75 0 0 1 .2.51v5.25l1-.67V7.27a.75.75 0 0 1 .2-.51l3.13-3.51H4.17Z"/>

@@ -22,6 +22,11 @@ public partial class MainWindow : Window
     private const int DWMWA_CLOAK = 13;
     private const int DWMWCP_ROUND = 2;
 
+    private const double NormalMinWidth = 640d;
+    private const double NormalMinHeight = 480d;
+    private const double BarHeight = 88d;
+    private const double BarMaxWidth = 720d;
+
     private const string MaximizeIconData = "M 0.5,0.5 H 9.5 V 9.5 H 0.5 Z";
     private const string RestoreIconData = "M 2.5,2.5 V 0.5 H 9.5 V 7.5 H 7.5 M 0.5,2.5 H 7.5 V 9.5 H 0.5 Z";
 
@@ -38,7 +43,11 @@ public partial class MainWindow : Window
     private bool _hasShownOnce;
     private bool _uncloaked;
     private bool _wasMaximized;
+    private bool _inBarMode;
+    private bool _barRestoreMaximized;
+    private bool _suppressBoundsSave;
     private Rect _lastNormalBounds = Rect.Empty;
+    private Rect _barRestoreBounds = Rect.Empty;
 
     /// <summary>When false, closing the window hides it to the tray instead.</summary>
     public bool AllowClose { get; set; }
@@ -77,6 +86,7 @@ public partial class MainWindow : Window
         LocationChanged += (_, _) => OnBoundsChanged();
         SizeChanged += (_, _) => OnBoundsChanged();
         StateChanged += (_, _) => OnWindowStateChanged();
+        PreviewKeyDown += MainWindow_PreviewKeyDown;
 
         try
         {
@@ -106,6 +116,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        var wasVisible = IsVisible;
         if (!IsVisible)
         {
             Show();
@@ -115,6 +126,14 @@ public partial class MainWindow : Window
             WindowState = _wasMaximized ? WindowState.Maximized : WindowState.Normal;
         }
         UncloakAndActivate();
+        if (_inBarMode)
+        {
+            ExitBarMode(notifyWeb: true, focusOmni: true);
+        }
+        else if (!wasVisible)
+        {
+            PostToWeb(new { type = "focus-omni" });
+        }
     }
 
     public async Task LoadAsync(string url)
@@ -190,6 +209,21 @@ public partial class MainWindow : Window
             else if (type == "hide")
             {
                 Hide();
+            }
+            else if (type == "bar")
+            {
+                if (root.TryGetProperty("active", out var activeEl) &&
+                    (activeEl.ValueKind == JsonValueKind.True || activeEl.ValueKind == JsonValueKind.False))
+                {
+                    if (activeEl.GetBoolean())
+                    {
+                        EnterBarMode(notifyWeb: false);
+                    }
+                    else
+                    {
+                        ExitBarMode(notifyWeb: false);
+                    }
+                }
             }
             // "resize" is intentionally ignored: window geometry is user-managed and persisted.
         }
@@ -298,15 +332,194 @@ public partial class MainWindow : Window
         catch { /* malformed stored bounds: keep first-run defaults */ }
     }
 
+    private static bool IsValidBounds(Rect r)
+        => r != Rect.Empty
+           && double.IsFinite(r.Left)
+           && double.IsFinite(r.Top)
+           && double.IsFinite(r.Width)
+           && double.IsFinite(r.Height)
+           && r.Width >= NormalMinWidth
+           && r.Height >= NormalMinHeight;
+
+    private void PostToWeb(object payload)
+    {
+        try
+        {
+            WebView.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(payload));
+        }
+        catch { /* WebView2 not ready or disposed */ }
+    }
+
+    private void EnterBarMode(bool notifyWeb = false)
+    {
+        if (_inBarMode)
+        {
+            return;
+        }
+
+        _barRestoreMaximized = WindowState == WindowState.Maximized;
+        Rect currentBounds;
+        if (WindowState == WindowState.Normal)
+        {
+            currentBounds = new Rect(Left, Top, Width, Height);
+        }
+        else
+        {
+            currentBounds = IsValidBounds(RestoreBounds) ? RestoreBounds : _lastNormalBounds;
+        }
+        if (!IsValidBounds(currentBounds))
+        {
+            currentBounds = new Rect(Left, Top, 1080d, 700d);
+        }
+        _barRestoreBounds = currentBounds;
+
+        _inBarMode = true;
+        _suppressBoundsSave = true;
+        try
+        {
+            if (WindowState == WindowState.Maximized)
+            {
+                WindowState = WindowState.Normal;
+            }
+            MinHeight = BarHeight;
+            MaxHeight = BarHeight;
+
+            var barW = Math.Clamp(Math.Min(_barRestoreBounds.Width, BarMaxWidth), NormalMinWidth, BarMaxWidth);
+            var vLeft = SystemParameters.VirtualScreenLeft;
+            var vTop = SystemParameters.VirtualScreenTop;
+            var vWidth = SystemParameters.VirtualScreenWidth;
+            var vHeight = SystemParameters.VirtualScreenHeight;
+
+            double targetLeft;
+            double targetTop;
+            if (_barRestoreMaximized)
+            {
+                var wa = SystemParameters.WorkArea;
+                targetLeft = wa.Left + Math.Max(0, (wa.Width - barW) / 2d);
+                targetTop = wa.Top + 24d;
+            }
+            else
+            {
+                targetLeft = _barRestoreBounds.Left + (_barRestoreBounds.Width - barW) / 2d;
+                targetTop = _barRestoreBounds.Top;
+            }
+
+            if (vWidth > 0 && vHeight > 0)
+            {
+                targetLeft = Math.Clamp(targetLeft, vLeft, Math.Max(vLeft, vLeft + vWidth - barW));
+                targetTop = Math.Clamp(targetTop, vTop, Math.Max(vTop, vTop + vHeight - BarHeight));
+            }
+
+            Left = targetLeft;
+            Top = targetTop;
+            Width = barW;
+            Height = BarHeight;
+        }
+        finally
+        {
+            _suppressBoundsSave = false;
+        }
+
+        UpdateMaximizeChrome();
+        if (notifyWeb)
+        {
+            PostToWeb(new { type = "bar", active = true });
+        }
+    }
+
+    private void ExitBarMode(bool notifyWeb = false, bool focusOmni = false, bool maximize = false)
+    {
+        if (!_inBarMode)
+        {
+            if (focusOmni)
+            {
+                PostToWeb(new { type = "focus-omni" });
+            }
+            return;
+        }
+
+        _suppressBoundsSave = true;
+        _inBarMode = false;
+        try
+        {
+            MaxHeight = double.PositiveInfinity;
+            MinHeight = NormalMinHeight;
+
+            var restore = IsValidBounds(_barRestoreBounds)
+                ? _barRestoreBounds
+                : IsValidBounds(_lastNormalBounds)
+                    ? _lastNormalBounds
+                    : new Rect(Left, Top, 1080d, 700d);
+
+            var vLeft = SystemParameters.VirtualScreenLeft;
+            var vTop = SystemParameters.VirtualScreenTop;
+            var vWidth = SystemParameters.VirtualScreenWidth;
+            var vHeight = SystemParameters.VirtualScreenHeight;
+            var w = Math.Max(NormalMinWidth, restore.Width);
+            var h = Math.Max(NormalMinHeight, restore.Height);
+            var l = restore.Left;
+            var t = restore.Top;
+            if (vWidth > 0 && vHeight > 0)
+            {
+                if (vWidth >= NormalMinWidth) w = Math.Min(w, vWidth);
+                if (vHeight >= NormalMinHeight) h = Math.Min(h, vHeight);
+                l = Math.Clamp(l, vLeft, Math.Max(vLeft, vLeft + vWidth - w));
+                t = Math.Clamp(t, vTop, Math.Max(vTop, vTop + vHeight - h));
+            }
+
+            Left = l;
+            Top = t;
+            Width = w;
+            Height = h;
+            _lastNormalBounds = new Rect(l, t, w, h);
+
+            if (maximize || _barRestoreMaximized)
+            {
+                WindowState = WindowState.Maximized;
+            }
+        }
+        finally
+        {
+            _suppressBoundsSave = false;
+        }
+
+        UpdateMaximizeChrome();
+        ScheduleSaveWindowState();
+        if (notifyWeb)
+        {
+            PostToWeb(new { type = "bar", active = false, focusOmni });
+        }
+    }
+
+    private void MainWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Escape && !WebView.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            if (_inBarMode)
+            {
+                Hide();
+            }
+            else
+            {
+                EnterBarMode(notifyWeb: true);
+            }
+        }
+    }
+
     private void OnBoundsChanged()
     {
+        if (_suppressBoundsSave || _inBarMode)
+        {
+            return;
+        }
         if (WindowState == WindowState.Normal
             && double.IsFinite(Left)
             && double.IsFinite(Top)
             && double.IsFinite(Width)
             && double.IsFinite(Height)
-            && Width >= 640d
-            && Height >= 480d)
+            && Width >= NormalMinWidth
+            && Height >= NormalMinHeight)
         {
             _lastNormalBounds = new Rect(Left, Top, Width, Height);
         }
@@ -319,6 +532,10 @@ public partial class MainWindow : Window
     private void OnWindowStateChanged()
     {
         UpdateMaximizeChrome();
+        if (_suppressBoundsSave || _inBarMode)
+        {
+            return;
+        }
         if (WindowState != WindowState.Minimized)
         {
             _wasMaximized = WindowState == WindowState.Maximized;
@@ -346,36 +563,37 @@ public partial class MainWindow : Window
 
     private void SaveWindowState()
     {
-        if (!_windowStateReady)
+        if (!_windowStateReady || _suppressBoundsSave)
         {
             return;
         }
 
         Rect bounds;
-        if (WindowState == WindowState.Normal)
+        bool maximized;
+        if (_inBarMode)
         {
-            bounds = new Rect(Left, Top, Width, Height);
+            bounds = IsValidBounds(_barRestoreBounds) ? _barRestoreBounds : _lastNormalBounds;
+            maximized = _barRestoreMaximized;
         }
         else
         {
-            var rb = RestoreBounds;
-            bounds = rb != Rect.Empty && double.IsFinite(rb.Left) && double.IsFinite(rb.Top) && rb.Width >= 640d && rb.Height >= 480d
-                ? rb
-                : _lastNormalBounds;
+            if (WindowState == WindowState.Normal)
+            {
+                bounds = new Rect(Left, Top, Width, Height);
+            }
+            else
+            {
+                var rb = RestoreBounds;
+                bounds = IsValidBounds(rb) ? rb : _lastNormalBounds;
+            }
+            maximized = WindowState == WindowState.Maximized || (WindowState == WindowState.Minimized && _wasMaximized);
         }
 
-        if (bounds == Rect.Empty
-            || !double.IsFinite(bounds.Left)
-            || !double.IsFinite(bounds.Top)
-            || !double.IsFinite(bounds.Width)
-            || !double.IsFinite(bounds.Height)
-            || bounds.Width < 1d
-            || bounds.Height < 1d)
+        if (!IsValidBounds(bounds))
         {
             return;
         }
 
-        var maximized = WindowState == WindowState.Maximized || (WindowState == WindowState.Minimized && _wasMaximized);
         var dto = new WindowStateDto(bounds.Left, bounds.Top, bounds.Width, bounds.Height, maximized);
         _setSetting(WindowSettingKey, JsonSerializer.Serialize(dto));
     }
@@ -423,7 +641,14 @@ public partial class MainWindow : Window
     }
 
     private void ToggleMaximize()
-        => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    {
+        if (_inBarMode)
+        {
+            ExitBarMode(notifyWeb: true, maximize: true);
+            return;
+        }
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
 
     private void BtnMin_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
