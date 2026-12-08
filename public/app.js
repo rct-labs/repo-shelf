@@ -175,8 +175,17 @@ function applyI18n() {
 // ---------------------------------------------------------------------------
 
 let toastTimer = null;
+let toastClearTimer = null;
 function toast(message, action) {
   const el = $('#toast');
+  clearTimeout(toastTimer);
+  clearTimeout(toastClearTimer);
+  const hideToast = () => {
+    el.classList.add('hidden');
+    toastClearTimer = setTimeout(() => {
+      if (el.classList.contains('hidden')) el.textContent = '';
+    }, 250);
+  };
   el.textContent = message;
   if (action) {
     const btn = document.createElement('button');
@@ -184,14 +193,22 @@ function toast(message, action) {
     btn.className = 'btn btn-link btn-sm toast-action';
     btn.textContent = action.label;
     btn.addEventListener('click', () => {
-      el.classList.add('hidden');
+      hideToast();
       action.onClick();
     });
-    el.append(' ', btn);
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.id = 'btn-toast-close';
+    closeBtn.className = 'btn-toast-close';
+    closeBtn.setAttribute('aria-label', t('close'));
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', hideToast);
+    el.append(' ', btn, ' ', closeBtn);
   }
   el.classList.remove('hidden');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), action ? 6000 : 2600);
+  if (!action) {
+    toastTimer = setTimeout(hideToast, 2600);
+  }
 }
 
 // confirmLabel/danger default to the destructive "Delete" button; pass them for
@@ -226,6 +243,7 @@ function expandApp() {
   app.classList.remove('mode-compact');
   app.classList.add('mode-expanded');
   $('#detail-pane').classList.remove('hidden');
+  cats?.updateCopyButton?.();
 }
 
 function collapseApp() {
@@ -236,6 +254,7 @@ function collapseApp() {
   state.selectedId = null;
   state.selectedRepo = null;
   document.querySelectorAll('.result-item.active').forEach((el) => el.classList.remove('active'));
+  cats?.updateCopyButton?.();
 }
 
 // ---------------------------------------------------------------------------
@@ -333,9 +352,17 @@ function statusDot(status) {
   return dot;
 }
 
+function formatStars(n) {
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(n);
+}
+
 function renderResults({ append = false } = {}) {
   const list = $('#results-list');
-  if (!append) list.innerHTML = '';
+  if (!append) {
+    list.innerHTML = '';
+    $('#results-pane')?.classList.remove('is-scrolled');
+  }
   const frag = document.createDocumentFragment();
   const slice = append ? state.items.slice(-state.pageSize) : state.items;
   for (const item of slice) {
@@ -377,7 +404,8 @@ function renderResults({ append = false } = {}) {
     if (repo.stars != null) {
       const stars = document.createElement('span');
       stars.className = 'result-stars';
-      stars.textContent = `★ ${repo.stars}`;
+      stars.textContent = `★ ${formatStars(repo.stars)}`;
+      stars.title = `${repo.stars.toLocaleString()} ★`;
       right.append(stars);
     }
     const rowActions = document.createElement('div');
@@ -407,12 +435,25 @@ function renderResults({ append = false } = {}) {
     li.append(head);
 
     if (!snippet) {
-      const summary = (repo.annotation.reason || repo.description || '').trim();
-      if (summary) {
-        const desc = document.createElement('div');
-        desc.className = 'result-desc';
-        desc.textContent = summary;
-        li.append(desc);
+      const reasonText = (repo.annotation.reason || '').trim();
+      const descText = (repo.description || '').trim();
+      if (reasonText && descText && reasonText !== descText) {
+        const reasonEl = document.createElement('div');
+        reasonEl.className = 'result-reason';
+        reasonEl.textContent = reasonText;
+        li.append(reasonEl);
+        const descEl = document.createElement('div');
+        descEl.className = 'result-desc';
+        descEl.textContent = descText;
+        li.append(descEl);
+      } else {
+        const summary = reasonText || descText;
+        if (summary) {
+          const desc = document.createElement('div');
+          desc.className = 'result-desc';
+          desc.textContent = summary;
+          li.append(desc);
+        }
       }
     }
 
@@ -436,10 +477,17 @@ function renderResults({ append = false } = {}) {
       const cbox = document.createElement('span');
       cbox.className = 'result-cats';
       for (const tag of tags) {
-        const c = document.createElement('span');
-        c.className = 'result-cat';
+        const c = document.createElement('button');
+        c.type = 'button';
+        c.className = `result-cat${state.filters.tag === tag ? ' active' : ''}`;
         c.dataset.hue = String(categoryHue(tag));
+        c.title = t('catFilterBy', { name: tag });
         c.textContent = tag;
+        c.addEventListener('click', (e) => {
+          if (cats?.selecting) return;
+          e.stopPropagation();
+          setCategory({ tag, untagged: '' });
+        });
         cbox.append(c);
       }
       meta.append(cbox);
@@ -463,7 +511,6 @@ function renderResults({ append = false } = {}) {
     frag.append(li);
   }
   list.append(frag);
-  cats?.onResultsRendered();
 
   $('#results-count').textContent = t('resultsCount', { count: state.total });
   $('#results-more').classList.toggle('hidden', state.items.length >= state.total);
@@ -489,6 +536,7 @@ function renderResults({ append = false } = {}) {
   } else {
     stateBlock.classList.add('hidden');
   }
+  cats?.onResultsRendered();
 }
 
 function hasActiveFilters() {
@@ -631,7 +679,8 @@ function renderOmniItemRow(item, idx) {
   if (repo.stars != null) {
     const stars = document.createElement('span');
     stars.className = 'result-stars';
-    stars.textContent = `★ ${repo.stars}`;
+    stars.textContent = `★ ${formatStars(repo.stars)}`;
+    stars.title = `${repo.stars.toLocaleString()} ★`;
     right.append(stars);
   }
   head.append(right);
@@ -1032,13 +1081,23 @@ async function saveDetected() {
 
 const FILTER_SELECTS = { status: '#filter-status', tag: '#filter-tag', language: '#filter-language', project: '#filter-project', archived: '#filter-archived' };
 
+function isSidebarVisible() {
+  return window.innerWidth >= 920 && !$('#app')?.classList.contains('sidebar-collapsed');
+}
+
 function renderChips() {
   const box = $('#chips');
   box.innerHTML = '';
-  // Category (tag / uncategorized) is shown by the category bar instead.
-  const active = Object.entries(state.filters).filter(([k, v]) => v && k !== 'tag' && k !== 'untagged');
+  const sidebarVisible = isSidebarVisible();
+  // Category (tag / uncategorized) is shown by the category bar; status is shown in sidebar when visible.
+  const active = Object.entries(state.filters).filter(
+    ([k, v]) => v && k !== 'tag' && k !== 'untagged' && !(sidebarVisible && k === 'status'),
+  );
+  const anyExtraFilter = Object.entries(state.filters).some(
+    ([k, v]) => Boolean(v) && k !== 'tag' && k !== 'untagged',
+  );
   box.classList.toggle('hidden', active.length === 0);
-  $('#btn-filter').classList.toggle('active', active.length > 0);
+  $('#btn-filter').classList.toggle('active', anyExtraFilter);
   for (const [key, value] of active) {
     const chip = document.createElement('span');
     chip.className = 'chip';
@@ -1121,10 +1180,31 @@ async function loadFilters() {
 function setCategory({ tag = '', untagged = '' }) {
   $('#app').classList.remove('sidebar-drawer-open');
   if (state.tab !== 'library') switchTab('library');
+  clearTimeout(searchDebounce);
+  state.q = '';
+  $('#omnibox').value = '';
+  state.detected = null;
+  renderSaveBanner();
+  toggleOmniClear();
+  closeOmniDropdown();
+  cats?.clearSelection();
+  if ($('#app').classList.contains('mode-expanded')) collapseApp();
   state.filters.tag = tag;
   state.filters.untagged = untagged;
   $('#filter-tag').value = tag;
   renderChips();
+  cats?.renderBar();
+  runSearch();
+}
+
+function clearExtraFilters() {
+  for (const key of ['status', 'language', 'project', 'archived']) {
+    state.filters[key] = '';
+    const sel = $(FILTER_SELECTS[key]);
+    if (sel) sel.value = '';
+  }
+  renderChips();
+  cats?.renderStatusList();
   cats?.renderBar();
   runSearch();
 }
@@ -1154,6 +1234,7 @@ function initCategories() {
     listParamsFor: buildListParams,
     setCategory,
     setStatus,
+    clearExtraFilters,
     refresh: async () => { await loadFilters(); await runSearch(); },
     rerenderResults: () => renderResults(),
     aiEnabled: () => state.categorize,
@@ -1847,6 +1928,8 @@ function enterBarMode({ notifyHost = true } = {}) {
   if (notifyHost) hostNotify({ type: 'bar', active: true });
 }
 
+let suppressAutoRecent = false;
+
 function exitBarMode({ notifyHost = true, focusOmni = false } = {}) {
   const app = $('#app');
   const wasBar = app.classList.contains('mode-bar');
@@ -1855,8 +1938,11 @@ function exitBarMode({ notifyHost = true, focusOmni = false } = {}) {
   if (focusOmni) {
     requestAnimationFrame(() => {
       const omniInput = $('#omnibox');
-      omniInput?.focus();
-      omniInput?.select();
+      if (omniInput) {
+        if (document.activeElement !== omniInput) suppressAutoRecent = true;
+        omniInput.focus();
+        omniInput.select();
+      }
     });
   }
 }
@@ -1883,7 +1969,23 @@ function init() {
         localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'open');
         sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
       }
+      renderChips();
+      requestAnimationFrame(() => cats?.updateStripScrollButtons?.());
     });
+  }
+  let lastSidebarVisible = isSidebarVisible();
+  window.addEventListener('resize', () => {
+    const visible = isSidebarVisible();
+    if (visible !== lastSidebarVisible) {
+      lastSidebarVisible = visible;
+      renderChips();
+    }
+  });
+  const resultsScroll = $('.results-scroll');
+  if (resultsScroll) {
+    resultsScroll.addEventListener('scroll', () => {
+      $('#results-pane')?.classList.toggle('is-scrolled', resultsScroll.scrollTop > 2);
+    }, { passive: true });
   }
 
   $('#btn-bar-expand')?.addEventListener('click', () => exitBarMode({ focusOmni: false }));
@@ -1907,8 +2009,11 @@ function init() {
     } else if (msg.type === 'focus-omni') {
       exitBarMode({ notifyHost: false, focusOmni: false });
       const omniInput = $('#omnibox');
-      omniInput?.focus();
-      omniInput?.select();
+      if (omniInput) {
+        if (document.activeElement !== omniInput) suppressAutoRecent = true;
+        omniInput.focus();
+        omniInput.select();
+      }
     }
   });
 
@@ -1934,6 +2039,11 @@ function init() {
   omniInput.addEventListener('input', onOmniboxInput);
   omniInput.addEventListener('focus', () => {
     if (app.classList.contains('mode-bar')) exitBarMode({ focusOmni: false });
+    if (suppressAutoRecent && !omniInput.value.trim()) {
+      suppressAutoRecent = false;
+      return;
+    }
+    suppressAutoRecent = false;
     if (omniInput.value.trim()) {
       if (state.detected?.valid) {
         omni.mode = 'url';
@@ -2047,7 +2157,7 @@ function init() {
         omniInput.blur();
         return;
       }
-      if (window.innerWidth < 720 && state.tab === 'library' && app.classList.contains('mode-expanded')) {
+      if (state.tab === 'library' && app.classList.contains('mode-expanded')) {
         collapseApp();
         return;
       }
@@ -2060,6 +2170,12 @@ function init() {
     }
 
     if (document.querySelector('dialog[open]')) return;
+
+    if ((!$('#copy-format-menu')?.classList.contains('hidden')
+        || (e.target instanceof HTMLElement && e.target.closest('.menu-popover')))
+      && ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'j', 'k'].includes(e.key)) {
+      return;
+    }
 
     const modOnly = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
     if ((e.key === '/' && !isTyping(e.target) && !e.ctrlKey && !e.altKey && !e.metaKey)

@@ -78,7 +78,8 @@
       <aside id="sidebar" class="sidebar">
         <div class="sidebar-section">
           <div class="sidebar-heading" data-i18n="filterTag"></div>
-          <div id="category-list" class="category-list" role="tablist"></div>
+          <input id="cat-filter" class="cat-filter hidden" type="search" autocomplete="off" spellcheck="false" aria-label="Filter categories">
+          <div id="category-list" class="category-list" role="navigation" aria-label="Categories"></div>
         </div>
         <div class="sidebar-divider"></div>
         <div id="status-section" class="sidebar-section">
@@ -88,28 +89,44 @@
       </aside>
 
       <section id="results-pane" class="results-pane">
-        <div class="list-toolbar">
-          <button id="btn-sidebar-toggle" class="icon-btn icon-btn-sm" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">
-            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-              <path fill="currentColor" d="M2 2.75A1.75 1.75 0 0 1 3.75 1h8.5A1.75 1.75 0 0 1 14 2.75v10.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25V2.75Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .14.11.25.25.25H5.5V2.5H3.75ZM7 2.5v11h5.25a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25H7Z"/>
-            </svg>
+        <div id="category-strip-wrap" class="category-strip-wrap">
+          <button id="btn-strip-left" class="strip-scroll-btn strip-scroll-left" type="button" aria-label="Scroll left">
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M10.22 3.22a.75.75 0 0 1 1.06 1.06L7.56 8l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25Z"/></svg>
           </button>
-          <span id="list-title" class="list-title"></span>
-          <span class="toolbar-spacer"></span>
-          <select id="sort-select" class="sort-select" aria-label="Sort"></select>
-          <div class="split-btn">
-            <button id="btn-copy-links" class="cat-tool" type="button">
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M5 1.5h7.5A1.5 1.5 0 0 1 14 3v8.5h-1.5V3H5zM2 5.5A1.5 1.5 0 0 1 3.5 4h6A1.5 1.5 0 0 1 11 5.5v8A1.5 1.5 0 0 1 9.5 15h-6A1.5 1.5 0 0 1 2 13.5zm1.5 0v8h6v-8z"/></svg>
+          <nav id="category-strip" class="category-strip" aria-label="Categories"></nav>
+          <button id="btn-strip-right" class="strip-scroll-btn strip-scroll-right" type="button" aria-label="Scroll right">
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M5.78 3.22a.75.75 0 0 0-1.06 1.06L8.44 8l-3.72 3.72a.75.75 0 1 0 1.06 1.06l4.25-4.25a.75.75 0 0 0 0-1.06L5.78 3.22Z"/></svg>
+          </button>
+        </div>
+        <div class="list-toolbar list-header">
+          <div class="list-header-left">
+            <button id="btn-sidebar-toggle" class="icon-btn icon-btn-sm" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">
+              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                <path fill="currentColor" d="M2 2.75A1.75 1.75 0 0 1 3.75 1h8.5A1.75 1.75 0 0 1 14 2.75v10.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25V2.75Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .14.11.25.25.25H5.5V2.5H3.75ZM7 2.5v11h5.25a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25H7Z"/>
+              </svg>
+            </button>
+            <span id="list-title-dot" class="cat-dot hidden" aria-hidden="true"></span>
+            <span id="list-title" class="list-title"></span>
+            <button id="btn-clear-category" class="btn-clear-category hidden" type="button" aria-label="Clear category">×</button>
+            <span id="list-count" class="list-count"></span>
+            <span id="list-filter-scope" class="list-filter-scope hidden"></span>
+          </div>
+          <div class="list-header-actions">
+            <select id="sort-select" class="sort-select" aria-label="Sort"></select>
+            <button id="btn-select-mode" class="cat-tool" type="button">
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm.5 1.5v9h9v-9zm7.7 2.2 1 1L7 11.9 4.3 9.2l1-1L7 9.9z"/></svg>
               <span class="cat-tool-label"></span>
             </button>
-            <button id="btn-copy-format" class="cat-tool" type="button" aria-haspopup="menu">
-              <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path fill="currentColor" d="M3 6h10l-5 5z"/></svg>
-            </button>
+            <div class="split-btn copy-split">
+              <button id="btn-copy-links" class="cat-tool cat-tool-primary" type="button">
+                <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M5 1.5h7.5A1.5 1.5 0 0 1 14 3v8.5h-1.5V3H5zM2 5.5A1.5 1.5 0 0 1 3.5 4h6A1.5 1.5 0 0 1 11 5.5v8A1.5 1.5 0 0 1 9.5 15h-6A1.5 1.5 0 0 1 2 13.5zm1.5 0v8h6v-8z"/></svg>
+                <span class="cat-tool-label"></span>
+              </button>
+              <button id="btn-copy-format" class="cat-tool cat-tool-primary-caret" type="button" aria-haspopup="menu" aria-expanded="false">
+                <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path fill="currentColor" d="M3 6h10l-5 5z"/></svg>
+              </button>
+            </div>
           </div>
-          <button id="btn-select-mode" class="cat-tool" type="button">
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm.5 1.5v9h9v-9zm7.7 2.2 1 1L7 11.9 4.3 9.2l1-1L7 9.9z"/></svg>
-            <span class="cat-tool-label"></span>
-          </button>
         </div>
 
         <!-- URL save banner -->
@@ -279,7 +296,7 @@
     </div>
   </dialog>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script type="module" src="/app.js"></script>
 </body>

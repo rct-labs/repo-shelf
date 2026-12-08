@@ -114,6 +114,23 @@ async function main() {
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1080, height: 700 }, locale: 'zh-CN' });
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    await context.addInitScript(() => {
+      const listeners = [];
+      window.chrome = window.chrome || {};
+      window.chrome.webview = {
+        postMessage() {},
+        addEventListener(type, fn) {
+          if (type === 'message' && typeof fn === 'function') listeners.push(fn);
+        },
+        removeEventListener(type, fn) {
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      };
+      window.__fireWebViewMsg = (data) => {
+        for (const fn of listeners) fn({ data });
+      };
+    });
     const page = await context.newPage();
     page.on('pageerror', (e) => check('no page errors', false, e.message));
     await page.goto(base);
@@ -128,6 +145,19 @@ async function main() {
       const el = document.getElementById('category-list');
       return Boolean(el) && el.scrollWidth <= el.clientWidth;
     }));
+    const wideLayout = await page.evaluate(() => {
+      const app = document.getElementById('app');
+      const detailPane = document.getElementById('detail-pane');
+      const resultsPane = document.getElementById('results-pane');
+      return {
+        compact: app?.classList.contains('mode-compact'),
+        detailDisplay: detailPane ? getComputedStyle(detailPane).display : '',
+        resultsWidth: resultsPane ? resultsPane.getBoundingClientRect().width : 0,
+      };
+    });
+    check('wide-list mode hides detail pane and widens results when no repo selected',
+      wideLayout.compact && wideLayout.detailDisplay === 'none' && wideLayout.resultsWidth > 700,
+      JSON.stringify(wideLayout));
     await shot(page, '01-bar-uncategorized');
 
     // AI suggestions -> apply
@@ -146,11 +176,28 @@ async function main() {
       return Boolean(el) && el.scrollWidth <= el.clientWidth;
     }));
 
+    // Clicking .result-cat pill on a repo card switches category without expanding #detail-pane
+    await page.locator('#results-list .result-item .result-cat', { hasText: '前端视觉' }).first().click();
+    await page.waitForFunction(() => document.querySelectorAll('.result-item').length === 4);
+    const pillNav = await page.evaluate(() => ({
+      activeLabel: document.querySelector('#category-list .cat-chip.active .cat-label')?.textContent?.trim(),
+      compact: document.getElementById('app')?.classList.contains('mode-compact'),
+      expanded: document.getElementById('app')?.classList.contains('mode-expanded'),
+      detailDisplay: getComputedStyle(document.getElementById('detail-pane')).display,
+    }));
+    check('clicking .result-cat pill filters category without expanding detail pane',
+      pillNav.activeLabel === '前端视觉' && pillNav.compact && !pillNav.expanded && pillNav.detailDisplay === 'none',
+      JSON.stringify(pillNav));
+
     // Filter by category, copy its links
     await page.click('#category-list .cat-chip:has-text("金融量化")');
     await page.waitForFunction(() => document.querySelectorAll('.result-item').length === 3);
     await shot(page, '03-category-filtered');
+    const copyBtnText = (await page.textContent('#btn-copy-links'))?.trim() || '';
+    check('primary copy button label includes item count', copyBtnText.includes('复制全部 3 条链接'), JSON.stringify(copyBtnText));
     await page.click('#btn-copy-links');
+    await page.waitForFunction(() => document.getElementById('btn-copy-links')?.classList.contains('copied'));
+    check('primary copy button shows .copied feedback', true);
     await page.waitForTimeout(300);
     let clip = await page.evaluate(() => navigator.clipboard.readText());
     const lines = clip.split('\n');
@@ -173,6 +220,18 @@ async function main() {
     await page.waitForTimeout(300);
     clip = await page.evaluate(() => navigator.clipboard.readText());
     check('markdown format has heading and list', clip.startsWith('## 金融量化 (3)') && clip.includes('- [o/quant-backtest](https://github.com/o/quant-backtest)'), JSON.stringify(clip.slice(0, 120)));
+
+    // Primary #btn-copy-links still deterministically copies pure URLs after Markdown format copy
+    await page.click('#btn-copy-links');
+    await page.waitForFunction(async () => {
+      const text = await navigator.clipboard.readText();
+      return text.length > 0 && !text.startsWith('##');
+    });
+    clip = await page.evaluate(() => navigator.clipboard.readText());
+    const pureLines = clip.trim().split(/\r?\n/);
+    check('primary copy button still copies pure URLs after Markdown format copy',
+      pureLines.length === 3 && pureLines.every((l) => /^https:\/\/github\.com\/o\/(quant|ta-|ledger)[\w-]*$/.test(l)),
+      JSON.stringify(clip));
 
     // Multi-select in All: add two repos to a new category
     await page.click('#category-list .cat-chip:has-text("全部")');
@@ -248,6 +307,83 @@ async function main() {
     await page.waitForTimeout(300);
     clip = await page.evaluate(() => navigator.clipboard.readText());
     check('detail Copy URL button works', clip.trim() === 'https://github.com/o/shader-lab', JSON.stringify(clip));
+
+    // Return to wide list mode before testing scoped hover-copy, category switch reset, narrow strip, and focus-omni
+    await page.click('#detail-content .detail-back');
+    await page.waitForSelector('#app.mode-compact');
+
+    // Sidebar hover .cat-copy-btn copies full category's pure URLs regardless of active search query or status filter
+    await page.fill('#omnibox', 'shader');
+    await page.waitForFunction(() => document.querySelectorAll('#results-list .result-item').length === 1);
+    await page.click('#btn-filter');
+    await page.selectOption('#filter-status', 'adopted');
+    await page.waitForFunction(() => document.querySelectorAll('#results-list .result-item').length === 0);
+    await page.click('#btn-filter');
+    const finChip = page.locator('#category-list .cat-chip', { hasText: '金融量化' });
+    await finChip.hover();
+    await finChip.locator('.cat-copy-btn').click();
+    await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes('quant-backtest'));
+    clip = await page.evaluate(() => navigator.clipboard.readText());
+    const finLines = clip.trim().split(/\r?\n/);
+    check('sidebar hover copy ignores active search query and status filter',
+      finLines.length === 3 && finLines.every((l) => /^https:\/\/github\.com\/o\/(quant|ta-|ledger)[\w-]*$/.test(l)),
+      JSON.stringify(clip));
+
+    // Clear status filter so search query `shader` shows 1 item, enter selecting mode, check it, then switch category
+    await page.click('#status-list .status-chip:has-text("全部")');
+    await page.waitForFunction(() => document.querySelectorAll('#results-list .result-item').length === 1);
+    await page.click('#btn-select-mode');
+    await page.locator('#results-list .result-item').first().click();
+    const selBefore = (await page.textContent('#selection-bar .sel-count'))?.trim() || '';
+    check('selection bar shows 1 checked item before category switch', selBefore.includes('已选 1 个'), selBefore);
+    await page.click('#category-list .cat-chip:has-text("前端视觉") .cat-chip-btn');
+    await page.waitForFunction(() => document.querySelectorAll('#results-list .result-item').length === 4);
+    const afterSwitch = await page.evaluate(() => ({
+      omniValue: document.getElementById('omnibox')?.value,
+      count: document.querySelectorAll('#results-list .result-item').length,
+      selecting: document.getElementById('app')?.classList.contains('selecting'),
+      selText: document.querySelector('#selection-bar .sel-count')?.textContent?.trim(),
+      checkedCount: document.querySelectorAll('#results-list .result-item.checked').length,
+    }));
+    check('switching category clears stale search query and stale checked selection while staying in selecting mode',
+      afterSwitch.omniValue === '' && afterSwitch.count === 4 && afterSwitch.selecting
+        && afterSwitch.selText?.includes('已选 0 个') && afterSwitch.checkedCount === 0,
+      JSON.stringify(afterSwitch));
+    await page.click('#btn-select-mode');
+
+    // Narrow viewport (820x650) shows #category-strip and clicking a strip pill switches category
+    await page.setViewportSize({ width: 820, height: 650 });
+    await page.waitForFunction(() => {
+      const wrap = document.getElementById('category-strip-wrap');
+      const strip = document.getElementById('category-strip');
+      return Boolean(wrap && strip) && getComputedStyle(wrap).display !== 'none' && getComputedStyle(strip).display !== 'none';
+    });
+    check('narrow viewport (820x650) shows #category-strip when no repo is selected', true);
+    await page.locator('#category-strip .strip-chip', { hasText: '金融量化' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#results-list .result-item').length === 3);
+    const stripActive = await page.locator('#category-strip .strip-chip.active .strip-label').textContent();
+    check('clicking #category-strip pill switches category', stripActive === '金融量化', JSON.stringify(stripActive));
+
+    // Programmatic focus-omni message focuses #omnibox WITHOUT auto-opening #omni-dropdown Recent overlay
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    const hasRecent = await page.evaluate(() => {
+      try { return JSON.parse(localStorage.getItem('repo-shelf-recent') || '[]').length > 0; }
+      catch { return false; }
+    });
+    check('recent history is populated after opening a repo', hasRecent);
+    await page.evaluate(() => window.__fireWebViewMsg({ type: 'focus-omni' }));
+    const afterFocusMsg = await page.evaluate(() => ({
+      focused: document.activeElement === document.getElementById('omnibox'),
+      ddHidden: document.getElementById('omni-dropdown')?.classList.contains('hidden'),
+    }));
+    check('programmatic focus-omni focuses #omnibox without opening #omni-dropdown',
+      afterFocusMsg.focused && afterFocusMsg.ddHidden === true,
+      JSON.stringify(afterFocusMsg));
+    await page.click('#omnibox');
+    await page.waitForSelector('#omni-dropdown:not(.hidden) .omni-item');
+    check('clicking #omnibox opens #omni-dropdown Recent overlay', true);
   } finally {
     await browser?.close();
     child.kill();

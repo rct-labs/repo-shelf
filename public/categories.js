@@ -12,6 +12,22 @@ extendStrings('en', {
   catManageTitle: 'Organize categories',
   catCopyLinks: 'Copy links',
   catCopyLinksTitle: 'Copy the links of every repository in the current view',
+  catCopySelected: 'Copy {count} selected',
+  catCopySelectedShort: 'Copy {count} sel.',
+  catCopyAllCount: 'Copy all {count} links',
+  catCopyShortCount: 'Copy {count}',
+  catCopiedShort: 'Copied {count}',
+  catCopiedScoped: 'Copied {count} links from “{name}”',
+  catCopyOtherFormat: 'Copy format',
+  catCopiedAs: 'Copied {count} as {format}',
+  catHeaderCount: '{count}',
+  catClearFilter: 'Clear category',
+  catFilterScope: 'Showing {shown} of {total}',
+  catShowAllInCat: 'Show all',
+  catPin: 'Pin category',
+  catUnpin: 'Unpin category',
+  catFilterPlaceholder: 'Filter categories…',
+  catFilterBy: 'Filter by “{name}”',
   catCopyFormat: 'Link format',
   catFormat_urls: 'URLs, one per line',
   catFormat_markdown: 'Markdown list',
@@ -59,6 +75,22 @@ extendStrings('zh-CN', {
   catManageTitle: '整理分类',
   catCopyLinks: '复制链接',
   catCopyLinksTitle: '复制当前视图中所有项目的链接',
+  catCopySelected: '复制已选 {count} 条链接',
+  catCopySelectedShort: '复制已选 {count}',
+  catCopyAllCount: '复制全部 {count} 条链接',
+  catCopyShortCount: '复制 {count} 条',
+  catCopiedShort: '已复制 {count} 条',
+  catCopiedScoped: '已复制「{name}」{count} 条链接',
+  catCopyOtherFormat: '选择复制格式',
+  catCopiedAs: '已复制 {count} 条（{format}）',
+  catHeaderCount: '{count} 条',
+  catClearFilter: '清除分类',
+  catFilterScope: '当前筛选 {shown} / 共 {total}',
+  catShowAllInCat: '看全部',
+  catPin: '置顶分类',
+  catUnpin: '取消置顶',
+  catFilterPlaceholder: '筛选分类…',
+  catFilterBy: '筛选「{name}」',
   catCopyFormat: '链接格式',
   catFormat_urls: '纯链接（每行一个）',
   catFormat_markdown: 'Markdown 列表',
@@ -71,7 +103,7 @@ extendStrings('zh-CN', {
   catAddTo: '加入分类…',
   catRemoveFrom: '移出「{name}」',
   catDone: '完成',
-  catCopied: '已复制 {count} 个链接',
+  catCopied: '已复制 {count} 条链接',
   catNothingToCopy: '没有可复制的链接',
   catAssignTitle: '把 {count} 个项目加入分类',
   catAssignLabel: '分类名称（已有或新建）',
@@ -99,9 +131,23 @@ extendStrings('zh-CN', {
   catAiGroupHint: '可直接修改分组名称，应用时按新名称保存。',
 });
 
-const FORMAT_KEY = 'repo-shelf-link-format';
+const PINNED_KEY = 'repo-shelf-pinned-cats';
 const FORMATS = ['urls', 'markdown', 'named'];
+const FORMAT_EXAMPLES = {
+  urls: 'https://github.com/owner/repo',
+  markdown: '- [owner/repo](url) — desc',
+  named: 'owner/repo  https://github.com/owner/repo',
+};
 const STATUS_KEYS = ['inbox', 'to_investigate', 'tried', 'adopted', 'dismissed'];
+const COPY_ICON_D = 'M5 1.5h7.5A1.5 1.5 0 0 1 14 3v8.5h-1.5V3H5zM2 5.5A1.5 1.5 0 0 1 3.5 4h6A1.5 1.5 0 0 1 11 5.5v8A1.5 1.5 0 0 1 9.5 15h-6A1.5 1.5 0 0 1 2 13.5zm1.5 0v8h6v-8z';
+const CHECK_ICON_D = 'M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z';
+const PIN_ICON_D = 'M4.456.734a1.75 1.75 0 0 1 2.826.504l.613 1.327a3.08 3.08 0 0 0 2.084 1.707l2.454.584c1.332.317 1.8 1.972.832 2.94L11.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06L10 11.06l-2.204 2.205c-.968.968-2.623.5-2.94-.832l-.584-2.454a3.08 3.08 0 0 0-1.707-2.084l-1.327-.613a1.75 1.75 0 0 1-.504-2.826Z';
+const SLIDERS_ICON_D = 'M6 1.75a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM1.75 2.75a.75.75 0 0 0 0 1.5h1.75v-1.5H1.75Zm6.75 0v1.5h5.75a.75.75 0 0 0 0-1.5H8.5ZM10.5 6.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5Zm-8.75 1a.75.75 0 0 0 0 1.5H8v-1.5H1.75Zm11.25 0v1.5h1.25a.75.75 0 0 0 0-1.5H13ZM5.5 10.75a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5Zm-3.75 1a.75.75 0 0 0 0 1.5H3v-1.5H1.75Zm6.25 0v1.5h6.25a.75.75 0 0 0 0-1.5H8Z';
+const FORMAT_ICONS = {
+  urls: 'M7.775 3.275a.75.75 0 0 0 1.06 1.06l1.25-1.25a2 2 0 1 1 2.83 2.83l-2.5 2.5a2 2 0 0 1-2.83 0 .75.75 0 0 0-1.06 1.06 3.5 3.5 0 0 0 4.95 0l2.5-2.5a3.5 3.5 0 0 0-4.95-4.95l-1.25 1.25Zm-4.69 9.64a2 2 0 0 1 0-2.83l2.5-2.5a2 2 0 0 1 2.83 0 .75.75 0 0 0 1.06-1.06 3.5 3.5 0 0 0-4.95 0l-2.5 2.5a3.5 3.5 0 0 0 4.95 4.95l1.25-1.25a.75.75 0 0 0-1.06-1.06l-1.25 1.25a2 2 0 0 1-2.83 0Z',
+  markdown: 'M4.72 3.22a.75.75 0 0 1 1.06 1.06L2.06 8l3.72 3.72a.75.75 0 1 1-1.06 1.06L.47 8.53a.75.75 0 0 1 0-1.06l4.25-4.25Zm6.56 0a.75.75 0 1 0-1.06 1.06L13.94 8l-3.72 3.72a.75.75 0 1 0 1.06 1.06l4.25-4.25a.75.75 0 0 0 0-1.06l-4.25-4.25Z',
+  named: 'M5.75 2.5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5ZM2 14a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm1-6a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM2 4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z',
+};
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -123,15 +169,15 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function copySvgIcon() {
+function svgIcon(pathD, size = 12) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('width', '12');
-  svg.setAttribute('height', '12');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('fill', 'currentColor');
-  path.setAttribute('d', 'M5 1.5h7.5A1.5 1.5 0 0 1 14 3v8.5h-1.5V3H5zM2 5.5A1.5 1.5 0 0 1 3.5 4h6A1.5 1.5 0 0 1 11 5.5v8A1.5 1.5 0 0 1 9.5 15h-6A1.5 1.5 0 0 1 2 13.5zm1.5 0v8h6v-8z');
+  path.setAttribute('d', pathD);
   svg.append(path);
   return svg;
 }
@@ -179,17 +225,38 @@ export function mountCategories(ctx) {
   let selecting = false;
   const selected = new Map(); // id -> { id, fullName, htmlUrl, description }
   let lastClickedId = null;
-  let format = FORMATS.includes(localStorage.getItem(FORMAT_KEY)) ? localStorage.getItem(FORMAT_KEY) : 'urls';
+  let copyFeedbackTimer = null;
+  const scopeBtnTimers = new WeakMap();
+
+  function loadPinned() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PINNED_KEY) || '[]');
+      return new Set(Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+  const pinned = loadPinned();
+  function savePinned() {
+    try { localStorage.setItem(PINNED_KEY, JSON.stringify([...pinned])); } catch { /* ignore */ }
+  }
 
   const activeTag = () => state.filters.tag || '';
   const untaggedActive = () => state.filters.untagged === 'true';
 
+  function sortedTagCounts() {
+    return [...filterData.tagCounts].sort((a, b) => (pinned.has(a.name) ? 0 : 1) - (pinned.has(b.name) ? 0 : 1));
+  }
+
   // ---------------------------------------------------------------- bar
-  async function copyCategoryScope(tag, untagged, heading) {
+  async function copyCategoryScope(tag, untagged, heading, btnEl) {
     try {
-      const params = ctx.listParamsFor ? ctx.listParamsFor({ tag, untagged }) : ctx.listParams();
+      const params = new URLSearchParams();
+      if (tag) params.set('tag', tag);
+      else if (untagged) params.set('untagged', 'true');
+      if (state.sort && state.sort !== 'saved') params.set('sort', state.sort);
       const data = await api(`/api/repos/links?${params}`);
-      await copyItems(data.items, heading);
+      await copyItems(data.items, heading, 'urls', btnEl);
     } catch (err) {
       toast(err.message);
     }
@@ -216,11 +283,139 @@ export function mountCategories(ctx) {
     }
   }
 
+  function applyCatFilter() {
+    const input = $('#cat-filter');
+    const list = $('#category-list');
+    if (!list) return;
+    const q = input && !input.classList.contains('hidden') ? input.value.trim().toLowerCase() : '';
+    list.querySelectorAll('.cat-chip[data-cat-name]').forEach((row) => {
+      const name = row.dataset.catName || '';
+      row.classList.toggle('hidden', Boolean(q) && !name.toLowerCase().includes(q));
+    });
+    const divider = list.querySelector('.cat-group-divider');
+    if (divider) divider.classList.toggle('hidden', Boolean(q));
+  }
+
+  function updateStripScrollButtons() {
+    const strip = $('#category-strip');
+    const wrap = $('#category-strip-wrap');
+    if (!strip || !wrap) return;
+    const { scrollLeft, scrollWidth, clientWidth } = strip;
+    wrap.classList.toggle('can-scroll-left', scrollLeft > 2);
+    wrap.classList.toggle('can-scroll-right', scrollLeft + clientWidth < scrollWidth - 2);
+  }
+
+  function renderStrip(orderedTags) {
+    const strip = $('#category-strip');
+    if (!strip) return;
+    strip.innerHTML = '';
+    const pill = (label, count, active, onClick, hue = null) => el('button', {
+      type: 'button',
+      class: `strip-chip${active ? ' active' : ''}`,
+      'aria-pressed': String(active),
+      onclick: onClick,
+    },
+    hue !== null ? el('span', { class: 'cat-dot', 'data-hue': String(hue) }) : null,
+    el('span', { class: 'strip-label', text: label }),
+    el('span', { class: 'strip-count', text: String(count) }));
+
+    strip.append(pill(t('catAll'), filterData.total, !activeTag() && !untaggedActive(),
+      () => ctx.setCategory({ tag: '', untagged: '' })));
+    for (const { name, count } of orderedTags) {
+      strip.append(pill(name, count, activeTag() === name,
+        () => ctx.setCategory({ tag: name, untagged: '' }), categoryHue(name)));
+    }
+    if (filterData.untagged > 0 || untaggedActive()) {
+      strip.append(pill(t('catUncategorized'), filterData.untagged, untaggedActive(),
+        () => ctx.setCategory({ tag: '', untagged: 'true' })));
+    }
+    strip.querySelector('.strip-chip.active')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+    requestAnimationFrame(updateStripScrollButtons);
+  }
+
+  function updateHeaderMeta() {
+    const listTitle = $('#list-title');
+    if (listTitle) listTitle.textContent = activeTag() || (untaggedActive() ? t('catUncategorized') : t('catAll'));
+
+    const titleDot = $('#list-title-dot');
+    if (titleDot) {
+      if (activeTag()) {
+        titleDot.classList.remove('hidden');
+        titleDot.dataset.hue = String(categoryHue(activeTag()));
+      } else {
+        titleDot.classList.add('hidden');
+        delete titleDot.dataset.hue;
+      }
+    }
+
+    const clearCatBtn = $('#btn-clear-category');
+    if (clearCatBtn) {
+      clearCatBtn.classList.toggle('hidden', !activeTag() && !untaggedActive());
+      clearCatBtn.title = t('catClearFilter');
+      clearCatBtn.setAttribute('aria-label', t('catClearFilter'));
+    }
+
+    const listCount = $('#list-count');
+    if (listCount) listCount.textContent = t('catHeaderCount', { count: state.total });
+
+    const scopeEl = $('#list-filter-scope');
+    if (scopeEl) {
+      const hasExtra = Boolean(state.filters.status || state.filters.language || state.filters.project || state.filters.archived);
+      if ((activeTag() || untaggedActive()) && hasExtra) {
+        const catTotal = untaggedActive()
+          ? filterData.untagged
+          : (filterData.tagCounts.find((x) => x.name === activeTag())?.count ?? state.total);
+        scopeEl.replaceChildren(
+          el('span', { text: t('catFilterScope', { shown: state.total, total: catTotal }) }),
+          el('button', {
+            type: 'button',
+            class: 'btn-scope-reset',
+            text: t('catShowAllInCat'),
+            onclick: () => ctx.clearExtraFilters?.(),
+          }),
+        );
+        scopeEl.classList.remove('hidden');
+      } else {
+        scopeEl.classList.add('hidden');
+        scopeEl.replaceChildren();
+      }
+    }
+  }
+
+  function updateCopyButton() {
+    const btn = $('#btn-copy-links');
+    const labelEl = $('#btn-copy-links .cat-tool-label');
+    if (!btn || !labelEl) return;
+    btn.title = t('catCopyLinksTitle');
+    if (copyFeedbackTimer) return;
+    const compact = Boolean($('#app')?.classList.contains('mode-expanded')) || window.innerWidth < 720;
+    if (selecting && selected.size > 0) {
+      labelEl.textContent = t(compact ? 'catCopySelectedShort' : 'catCopySelected', { count: selected.size });
+      btn.disabled = false;
+    } else if (state.total > 0) {
+      labelEl.textContent = t(compact ? 'catCopyShortCount' : 'catCopyAllCount', { count: state.total });
+      btn.disabled = false;
+    } else {
+      labelEl.textContent = t('catCopyLinks');
+      btn.disabled = true;
+    }
+  }
+
   function renderBar(data) {
     if (data) filterData = { tagCounts: data.tagCounts || [], untagged: data.untagged ?? 0, total: data.total ?? 0 };
+    const orderedTags = sortedTagCounts();
+
+    const catFilter = $('#cat-filter');
+    if (catFilter) {
+      const showFilter = filterData.tagCounts.length >= 8;
+      catFilter.classList.toggle('hidden', !showFilter);
+      catFilter.placeholder = t('catFilterPlaceholder');
+      if (!showFilter && catFilter.value) catFilter.value = '';
+    }
+
     const list = $('#category-list');
     list.innerHTML = '';
-    const chip = (label, count, active, onClick, { extraClass = '', hue = null, tag = '', untagged = '', heading = '', droppable = false } = {}) => {
+    const chip = (label, count, active, onClick, { extraClass = '', hue = null, tag = '', untagged = '', heading = '', droppable = false, pinnable = false } = {}) => {
       const copyBtn = el('button', {
         type: 'button',
         class: 'cat-copy-btn',
@@ -228,24 +423,36 @@ export function mountCategories(ctx) {
         'aria-label': t('catCopyThis'),
         onclick: (e) => {
           e.stopPropagation();
-          copyCategoryScope(tag, untagged, heading);
+          copyCategoryScope(tag, untagged, heading, copyBtn);
         },
-      }, copySvgIcon());
+      }, svgIcon(COPY_ICON_D));
+      const isPinned = pinnable && pinned.has(tag);
+      const pinBtn = pinnable ? el('button', {
+        type: 'button',
+        class: `cat-pin-btn${isPinned ? ' pinned' : ''}`,
+        title: t(isPinned ? 'catUnpin' : 'catPin'),
+        'aria-label': t(isPinned ? 'catUnpin' : 'catPin'),
+        'aria-pressed': String(isPinned),
+        onclick: (e) => {
+          e.stopPropagation();
+          if (pinned.has(tag)) pinned.delete(tag);
+          else pinned.add(tag);
+          savePinned();
+          renderBar();
+        },
+      }, svgIcon(PIN_ICON_D, 11)) : null;
       const dot = el('span', { class: 'cat-dot', ...(hue !== null ? { 'data-hue': String(hue) } : {}) });
-      const node = el('div', {
-        class: `cat-chip${active ? ' active' : ''}${extraClass ? ` ${extraClass}` : ''}`,
-        role: 'tab',
-        tabindex: '0',
-        'aria-selected': String(active),
+      const chipBtn = el('button', {
+        type: 'button',
+        class: 'cat-chip-btn',
+        'aria-pressed': String(active),
         onclick: onClick,
-        onkeydown: (e) => {
-          if (e.target.closest('.cat-copy-btn')) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onClick();
-          }
-        },
-      }, dot, el('span', { class: 'cat-label', text: label }), el('span', { class: 'cat-count', text: String(count) }), copyBtn);
+      }, dot, el('span', { class: 'cat-label', text: label }), el('span', { class: 'cat-count', text: String(count) }));
+      const actions = el('span', { class: 'cat-actions' }, pinBtn, copyBtn);
+      const node = el('div', {
+        class: `cat-chip${active ? ' active' : ''}${isPinned ? ' pinned' : ''}${extraClass ? ` ${extraClass}` : ''}`,
+        ...(pinnable ? { 'data-cat-name': tag } : {}),
+      }, chipBtn, actions);
 
       if (droppable) {
         node.addEventListener('dragover', (e) => {
@@ -270,10 +477,17 @@ export function mountCategories(ctx) {
 
     list.append(chip(t('catAll'), filterData.total, !activeTag() && !untaggedActive(),
       () => ctx.setCategory({ tag: '', untagged: '' }), { tag: '', untagged: '', heading: '' }));
-    for (const { name, count } of filterData.tagCounts) {
+    const hasPinned = orderedTags.some((item) => pinned.has(item.name));
+    const hasUnpinned = orderedTags.some((item) => !pinned.has(item.name));
+    let dividerInserted = false;
+    for (const { name, count } of orderedTags) {
+      if (hasPinned && hasUnpinned && !dividerInserted && !pinned.has(name)) {
+        dividerInserted = true;
+        list.append(el('div', { class: 'cat-group-divider', role: 'separator', 'aria-hidden': 'true' }));
+      }
       list.append(chip(name, count, activeTag() === name,
         () => ctx.setCategory({ tag: name, untagged: '' }),
-        { hue: categoryHue(name), tag: name, untagged: '', heading: name, droppable: true }));
+        { hue: categoryHue(name), tag: name, untagged: '', heading: name, droppable: true, pinnable: true }));
     }
     if (filterData.untagged > 0 || untaggedActive()) {
       list.append(chip(t('catUncategorized'), filterData.untagged, untaggedActive(),
@@ -283,22 +497,22 @@ export function mountCategories(ctx) {
     list.append(el('button', {
       type: 'button',
       class: 'cat-chip cat-chip-manage',
-      text: t('catManage'),
       onclick: openManager,
-    }));
+    }, svgIcon(SLIDERS_ICON_D, 13), el('span', { class: 'cat-label', text: t('catManage') })));
 
+    applyCatFilter();
+    renderStrip(orderedTags);
     renderStatusList();
+    updateHeaderMeta();
+    updateCopyButton();
 
-    const listTitle = $('#list-title');
-    if (listTitle) listTitle.textContent = activeTag() || (untaggedActive() ? t('catUncategorized') : t('catAll'));
-
-    $('#btn-copy-links .cat-tool-label').textContent = t('catCopyLinks');
-    $('#btn-copy-links').title = t('catCopyLinksTitle');
     $('#btn-copy-format').title = t('catCopyFormat');
     $('#btn-copy-format').setAttribute('aria-label', t('catCopyFormat'));
+    $('#btn-copy-format').setAttribute('aria-expanded', String(!$('#copy-format-menu')?.classList.contains('hidden')));
     $('#btn-select-mode .cat-tool-label').textContent = selecting ? t('catDone') : t('catSelect');
     $('#btn-select-mode').title = t('catSelectTitle');
     $('#btn-select-mode').classList.toggle('active', selecting);
+    $('#btn-select-mode').setAttribute('aria-pressed', String(selecting));
     renderSelectionBar();
   }
 
@@ -308,45 +522,121 @@ export function mountCategories(ctx) {
     return data.items;
   }
 
-  async function copyItems(items, headingOverride) {
+  function showPrimaryCopyFeedback(count) {
+    const btn = $('#btn-copy-links');
+    if (!btn) return;
+    const labelEl = btn.querySelector('.cat-tool-label');
+    const path = btn.querySelector('svg path');
+    clearTimeout(copyFeedbackTimer);
+    if (!btn.style.minWidth && btn.offsetWidth > 0) {
+      btn.style.minWidth = `${btn.offsetWidth}px`;
+    }
+    btn.classList.add('copied');
+    if (path) path.setAttribute('d', CHECK_ICON_D);
+    if (labelEl) labelEl.textContent = t('catCopiedShort', { count });
+    copyFeedbackTimer = setTimeout(() => {
+      copyFeedbackTimer = null;
+      btn.classList.remove('copied');
+      if (path) path.setAttribute('d', COPY_ICON_D);
+      btn.style.minWidth = '';
+      updateCopyButton();
+    }, 1800);
+  }
+
+  function showScopeCopyFeedback(btnEl) {
+    if (!btnEl) return;
+    const path = btnEl.querySelector('svg path');
+    const prev = scopeBtnTimers.get(btnEl);
+    if (prev) clearTimeout(prev);
+    btnEl.classList.add('copied');
+    if (path) path.setAttribute('d', CHECK_ICON_D);
+    const timer = setTimeout(() => {
+      scopeBtnTimers.delete(btnEl);
+      btnEl.classList.remove('copied');
+      if (path) path.setAttribute('d', COPY_ICON_D);
+    }, 1500);
+    scopeBtnTimers.set(btnEl, timer);
+  }
+
+  async function copyItems(items, heading = '', fmt = 'urls', btnEl = null) {
     if (!items.length) {
       toast(t('catNothingToCopy'));
       return;
     }
-    const heading = headingOverride !== undefined
-      ? headingOverride
-      : (activeTag() || (untaggedActive() ? t('catUncategorized') : ''));
-    const ok = await copyText(formatLinks(items, format, heading));
-    toast(ok ? t('catCopied', { count: items.length }) : t('errorGeneric'));
+    const ok = await copyText(formatLinks(items, fmt, heading));
+    if (!ok) {
+      toast(t('errorGeneric'));
+      return;
+    }
+    if (btnEl) {
+      if (btnEl.id === 'btn-copy-links') showPrimaryCopyFeedback(items.length);
+      else showScopeCopyFeedback(btnEl);
+    }
+    if (fmt !== 'urls') {
+      toast(t('catCopiedAs', { count: items.length, format: t(`catFormat_${fmt}`) }));
+    } else if (heading) {
+      toast(t('catCopiedScoped', { name: heading, count: items.length }));
+    } else {
+      toast(t('catCopied', { count: items.length }));
+    }
   }
 
   async function copyCurrent() {
     try {
       if (selecting && selected.size > 0) {
-        await copyItems([...selected.values()]);
+        await copyItems([...selected.values()], '', 'urls', $('#btn-copy-links'));
       } else {
-        await copyItems(await fetchLinks());
+        const heading = activeTag() || (untaggedActive() ? t('catUncategorized') : '');
+        await copyItems(await fetchLinks(), heading, 'urls', $('#btn-copy-links'));
       }
     } catch (err) {
       toast(err.message);
     }
   }
 
+  async function copyCurrentWithFormat(fmt) {
+    try {
+      if (selecting && selected.size > 0) {
+        await copyItems([...selected.values()], '', fmt, null);
+      } else {
+        const heading = activeTag() || (untaggedActive() ? t('catUncategorized') : '');
+        await copyItems(await fetchLinks(), heading, fmt, null);
+      }
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  function closeMenus() {
+    const menu = $('#copy-format-menu');
+    if (!menu) return false;
+    const wasOpen = !menu.classList.contains('hidden');
+    const wasInside = wasOpen && menu.contains(document.activeElement);
+    menu.classList.add('hidden');
+    $('#btn-copy-format')?.setAttribute('aria-expanded', String(!menu.classList.contains('hidden')));
+    if (!wasOpen) return false;
+    if (wasInside) $('#btn-copy-format')?.focus();
+    return true;
+  }
+
   function renderFormatMenu() {
     const menu = $('#copy-format-menu');
     menu.innerHTML = '';
-    menu.append(el('div', { class: 'menu-title', text: t('catCopyFormat') }));
+    menu.append(el('div', { class: 'menu-title', text: t('catCopyOtherFormat') }));
     for (const f of FORMATS) {
       menu.append(el('button', {
         type: 'button',
-        class: `menu-item${f === format ? ' active' : ''}`,
+        class: 'menu-item',
+        role: 'menuitem',
         onclick: () => {
-          format = f;
-          localStorage.setItem(FORMAT_KEY, f);
-          menu.classList.add('hidden');
-          copyCurrent();
+          closeMenus();
+          copyCurrentWithFormat(f);
         },
-      }, el('span', { class: 'menu-check', text: f === format ? '✓' : '' }), t(`catFormat_${f}`)));
+      },
+      el('span', { class: 'menu-item-icon', 'aria-hidden': 'true' }, svgIcon(FORMAT_ICONS[f], 14)),
+      el('div', { class: 'menu-item-body' },
+        el('div', { class: 'menu-item-label', text: t(`catFormat_${f}`) }),
+        el('div', { class: 'menu-item-example', text: FORMAT_EXAMPLES[f] }))));
     }
   }
 
@@ -402,10 +692,21 @@ export function mountCategories(ctx) {
     }
   }
 
+  function clearSelection() {
+    selected.clear();
+    lastClickedId = null;
+    syncCheckboxes();
+    renderSelectionBar();
+    updateCopyButton();
+  }
+
   function renderSelectionBar() {
     const bar = $('#selection-bar');
     bar.classList.toggle('hidden', !selecting);
-    if (!selecting) return;
+    if (!selecting) {
+      updateCopyButton();
+      return;
+    }
     bar.innerHTML = '';
     const n = selected.size;
     bar.append(el('span', { class: 'sel-count', text: t('catSelected', { count: n }) }));
@@ -424,6 +725,7 @@ export function mountCategories(ctx) {
         onclick: () => bulk([...selected.keys()], { remove: [activeTag()] }, 'catRemoved', activeTag()),
       }));
     }
+    updateCopyButton();
   }
 
   async function bulk(ids, change, doneKey, name) {
@@ -521,6 +823,11 @@ export function mountCategories(ctx) {
       const { updated } = await api('/api/tags/rename', { method: 'POST', body: { from, to } });
       toast(t('catRenamed', { count: updated }));
       if (state.filters.tag === from) state.filters.tag = to;
+      if (pinned.has(from)) {
+        pinned.delete(from);
+        if (to) pinned.add(to);
+        savePinned();
+      }
       await ctx.refresh();
       renderManager();
     } catch (err) {
@@ -630,44 +937,119 @@ export function mountCategories(ctx) {
     e.stopPropagation();
     const menu = $('#copy-format-menu');
     if (!menu.classList.contains('hidden')) {
-      menu.classList.add('hidden');
+      closeMenus();
       return;
     }
     renderFormatMenu();
     menu.classList.remove('hidden');
-    const r = $('#btn-copy-links').getBoundingClientRect();
+    $('#btn-copy-format')?.setAttribute('aria-expanded', String(!menu.classList.contains('hidden')));
+    menu.style.right = 'auto';
+    menu.style.left = '0px';
+    const r = $('#btn-copy-format').getBoundingClientRect();
     const mw = menu.offsetWidth || 200;
     const mh = menu.offsetHeight || 140;
     const top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - mh - 8));
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8));
+    const left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8));
     menu.style.top = `${Math.round(top)}px`;
     menu.style.left = `${Math.round(left)}px`;
-    menu.style.right = 'auto';
+    menu.querySelector('.menu-item')?.focus();
+  });
+  $('#copy-format-menu')?.addEventListener('keydown', (e) => {
+    const menu = $('#copy-format-menu');
+    const items = [...menu.querySelectorAll('.menu-item')];
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      items[(idx + 1) % items.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      items[(idx - 1 + items.length) % items.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      e.stopPropagation();
+      items[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      e.stopPropagation();
+      items[items.length - 1].focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenus();
+    }
   });
   document.addEventListener('click', (e) => {
     const menu = $('#copy-format-menu');
     if (!menu.classList.contains('hidden') && !e.target.closest('#copy-format-menu') && !e.target.closest('#btn-copy-format')) {
       menu.classList.add('hidden');
+      $('#btn-copy-format')?.setAttribute('aria-expanded', String(!menu.classList.contains('hidden')));
     }
   });
   $('#btn-select-mode').addEventListener('click', () => setSelecting(!selecting));
+  $('#btn-clear-category')?.addEventListener('click', () => {
+    ctx.setCategory({ tag: '', untagged: '' });
+  });
+
+  const catFilter = $('#cat-filter');
+  if (catFilter) {
+    catFilter.addEventListener('input', applyCatFilter);
+    catFilter.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && catFilter.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        catFilter.value = '';
+        applyCatFilter();
+      }
+    });
+  }
+
+  const strip = $('#category-strip');
+  if (strip) {
+    strip.addEventListener('wheel', (e) => {
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        strip.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+    strip.addEventListener('scroll', updateStripScrollButtons, { passive: true });
+  }
+  $('#btn-strip-left')?.addEventListener('click', () => {
+    $('#category-strip')?.scrollBy({ left: -180, behavior: 'smooth' });
+  });
+  $('#btn-strip-right')?.addEventListener('click', () => {
+    $('#category-strip')?.scrollBy({ left: 180, behavior: 'smooth' });
+  });
+  window.addEventListener('resize', () => {
+    updateCopyButton();
+    updateStripScrollButtons();
+  });
+
   renderBar();
 
   return {
     renderBar,
     renderStatusList,
+    updateCopyButton,
+    updateStripScrollButtons,
     copyCurrent,
+    clearSelection,
     get selecting() { return selecting; },
     isSelected: (id) => selected.has(id),
     toggle,
     exitSelecting: () => { if (selecting) setSelecting(false); },
-    onResultsRendered: () => { if (selecting) { syncCheckboxes(); renderSelectionBar(); } },
-    activeCategory: () => activeTag() || null,
-    closeMenus: () => {
-      const menu = $('#copy-format-menu');
-      if (menu.classList.contains('hidden')) return false;
-      menu.classList.add('hidden');
-      return true;
+    onResultsRendered: () => {
+      if (selecting) {
+        syncCheckboxes();
+        renderSelectionBar();
+      }
+      updateHeaderMeta();
+      updateCopyButton();
     },
+    activeCategory: () => activeTag() || null,
+    closeMenus,
   };
 }
